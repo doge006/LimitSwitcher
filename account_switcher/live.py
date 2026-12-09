@@ -15,8 +15,7 @@ How it works
   Claude accounts every minute, Codex accounts every 90 seconds (45 near a limit) or
   at their next scheduled reset. Known reset times are applied locally in between,
   requests are spaced out, and 429s back off exponentially (up to an hour).
-- Subscription renewal / end dates are checked at most once a day per account; a date you
-  enter by hand always wins.
+- Subscription renewal / end dates are only ever entered by hand (the full view's date editor).
 - Tokens in the official login files belong to the official clients and are not rotated here,
   with one exception: Claude Code's login when it has expired and Claude Code hasn't renewed it
   (recover_claude_login, under Claude Code's own locks). Other saved accounts are refreshed here
@@ -68,8 +67,6 @@ UI_FRESH_IDLE = 300         # opening the panel or the full view refreshes accou
 MANUAL_MIN_GAP = 30         # the Refresh button cannot hammer the API
 STARTUP_DELAY = 4           # the first usage check waits for the network and the sign-in files to settle at boot
 SPACING = 1.5               # seconds between consecutive API calls
-SUBSCRIPTION_INTERVAL = 86400
-SUBSCRIPTION_LOGIC = 2      # bump when detection changes, so every account is re-checked
 MAX_BACKOFF = 3600
 FREE_EVERY = 3600           # a Free account: its answer only changes with a new sign-in after upgrading
 WAITING_LOOK = 20           # while the client renews the login in use: how often its login file is looked at
@@ -772,7 +769,6 @@ class LiveAccounts:
         # The accounts in use first: their numbers matter now; the rest can follow a few seconds later.
         targets.sort(key=lambda target: (not target[2], not target[3]))
         fetched = False
-        subscriptions = []
         recover = []  # Claude Code's login, refused and not renewed: renewed here once the loop is done
         for account_id, meta, is_active, is_live in targets:
             provider = self.providers.get(meta["provider"])
@@ -868,13 +864,10 @@ class LiveAccounts:
             self._set(account_id, usage=windows, plan=plan or meta.get("plan", ""), status="", unsubscribed=False, updatedAt=time.time(), apiAt=time.time(),
                       credits=getattr(provider, "last_credits", None))
             self.record_fields(meta["provider"] + "-usage", getattr(provider, "last_fields", None))
-            subscriptions.append((account_id, meta, provider, secret))
             if len(targets) > 1:
                 self.notify("accounts", None)  # show each account as it arrives, not after all of them
         for account_id, mark in recover:
             self.recover_claude_login(account_id, mark)
-        for account_id, meta, provider, secret in subscriptions:  # renewal dates after every account's usage
-            self.check_subscription(account_id, meta, provider, secret)
         self.last_refresh = time.monotonic()
         with self.lock:
             self.save()
@@ -933,25 +926,6 @@ class LiveAccounts:
         self.notify("accounts", None)
         return outcome
 
-    def check_subscription(self, account_id, meta, provider, secret):
-        """Renewal / end date, at most once a day, never when a manual date is set."""
-        fresh = time.time() - meta.get("subscriptionCheckedAt", 0) < SUBSCRIPTION_INTERVAL
-        if meta.get("subscriptionManual") or (fresh and meta.get("subscriptionLogic") == SUBSCRIPTION_LOGIC):
-            return
-        if not hasattr(provider, "subscription"):
-            return
-        time.sleep(self.spacing)
-        estimated = False
-        try:
-            result = provider.subscription(secret)
-            at, ends, paths = result[:3]
-            estimated = bool(result[3]) if len(result) > 3 else False
-        except Exception:
-            at, ends, paths = None, None, []
-        self._set(account_id, subscription={"at": at, "ends": ends, "estimated": estimated} if at else None,
-                  subscriptionCheckedAt=time.time(), subscriptionLogic=SUBSCRIPTION_LOGIC)
-        self.record_fields(meta["provider"], paths)
-
     def record_fields(self, provider, paths):
         """Keep the *names* of fields the account endpoints return (no values), so renewal
         detection can be matched to what the provider actually sends."""
@@ -976,7 +950,6 @@ class LiveAccounts:
                 raise ValueError("Unknown account")
             if at is None:
                 entry.pop("subscriptionManual", None)
-                entry["subscriptionCheckedAt"] = 0  # look it up again
             else:
                 entry["subscriptionManual"] = {"at": float(at), "ends": bool(ends)}
             self.save()
@@ -991,14 +964,13 @@ class LiveAccounts:
 
     def _plan_changed(self, account_id, meta, plan, was_free=False):
         """Into or out of the Free plan: the renewal date belonged to the old subscription (a new one
-        starts its own), so both the found and the hand-set date go, and it is looked up again."""
+        starts its own), so the hand-set date goes."""
         free_before = was_free or (meta.get("plan") or "").lower() == "free"
         if free_before != ((plan or "").lower() == "free"):
             with self.lock:
                 entry = self.meta["accounts"].get(account_id)
                 if entry is not None:
                     entry.pop("subscriptionManual", None)
-                    entry.update(subscription=None, subscriptionCheckedAt=0)
 
     def _set(self, account_id, **fields):
         with self.lock:
@@ -1815,13 +1787,28 @@ def project(usage, now):
 
 
 def subscription_view(meta):
+    """The date set by hand. A renewal that has passed moves on to the same day of the next month."""
     manual = meta.get("subscriptionManual")
-    if manual:
-        return dict(manual, source="manual")
-    auto = meta.get("subscription")
-    if auto and auto.get("at") and auto["at"] > time.time() - 86400:
-        return dict(auto, source="auto")
-    return None
+    if not manual:
+        return None
+    if not manual.get("ends") and manual.get("at") and manual["at"] < time.time():
+        return dict(manual, at=next_monthly(manual["at"]), source="manual")
+    return dict(manual, source="manual")
+
+
+def next_monthly(start, now=None):
+    """Next monthly anniversary of `start` after now (the 31st falls on a shorter month's last day)."""
+    import calendar
+    from datetime import datetime
+    now = now or time.time()
+    first = datetime.fromtimestamp(start)
+    year, month = first.year, first.month
+    while True:
+        day = min(first.day, calendar.monthrange(year, month)[1])
+        candidate = first.replace(year=year, month=month, day=day).timestamp()
+        if candidate > now:
+            return candidate
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
 
 
 class LiveRouter(Router):

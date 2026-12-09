@@ -24,7 +24,7 @@ class Account:
     usage: list = None
     status: str = ""        # "" when fresh, otherwise a short problem description
     updated_at: float = 0.0
-    subscription: dict = None   # {"at": ts, "ends": bool|None, "source": "manual"|"auto"}
+    subscription: dict = None   # {"at": ts, "ends": bool|None, "source": "manual"}
     credits: dict = None        # Codex credits / Claude extra usage, as reported
     pinned: bool = False        # held by a window of its own (profiles.py)
     window: int = 0             # that window's number in the list

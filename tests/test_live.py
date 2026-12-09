@@ -783,11 +783,6 @@ class LiveTests(unittest.TestCase):
         self.api.free.add("at-b")  # the subscription ended
         m.refresh(force=True, only=b)
         self.assertIsNone(self.by_email(m, "b@example.com").subscription)
-        new = time.time() + 30 * 86400
-        self.api.claude_profile["at-b"] = {"organization": {"subscription": {"current_period_end": new}}}
-        self.api.free.discard("at-b")  # bought again: a new period
-        m.refresh(force=True, only=b)
-        self.assertAlmostEqual(self.by_email(m, "b@example.com").subscription["at"], new, delta=1)
 
     def test_a_free_account_is_asked_hourly_and_a_429_keeps_it_free(self):
         m = self.manager()
@@ -1028,81 +1023,44 @@ class LiveTests(unittest.TestCase):
         self.assertEqual((meta["backoffUntil"], meta["backoffFailures"]), (0.0, 0))
         self.assertLess(meta["pace"], 4.0)  # eases back after a success
 
-    def test_subscription_dates_credits_and_manual_override(self):
+    def test_subscription_dates_are_only_set_by_hand_and_credits(self):
         m = self.manager()
         m.sync_live()
         renew = time.time() + 12 * 86400
-        self.api.claude_profile["at-a"] = {"organization": {"subscription": {"current_period_end": renew, "cancel_at_period_end": True}}}
+        self.api.claude_profile["at-a"] = {"organization": {"subscription": {"current_period_end": renew}}}
         self.api.claude_usage["at-a"] = dict(claude_usage(10, 10), extra_usage={"is_enabled": True, "monthly_limit": 5000, "used_credits": 1250, "utilization": 25})
-        self.api.codex_usage["at-x"] = dict(codex_usage(5, 5), credits={"has_credits": True, "unlimited": False, "balance": "12.5"})
+        self.api.codex_usage["at-x"] = dict(codex_usage(5, 5), credits={"has_credits": True, "unlimited": False, "balance": "12.5"},
+                                            rate_limit=dict(codex_usage(5, 5)["rate_limit"], available_resets=2))
         m.refresh(force=True)
         a, x = self.by_email(m, "a@example.com"), self.by_email(m, "x@example.com")
-        self.assertEqual(a.subscription["ends"], True)
-        self.assertAlmostEqual(a.subscription["at"], renew, delta=1)
+        self.assertIsNone(a.subscription)  # never looked up
+        self.assertNotIn("/claude/profile", self.api.calls)
+        self.assertNotIn("/codex/check", self.api.calls)
         self.assertEqual(a.credits, {"kind": "extra", "enabled": True, "limit": 5000.0, "used": 1250.0, "utilization": 25.0})
         self.assertEqual(x.credits["balance"], 12.5)
-        fields = json.loads((self.vault.root / "subscription-fields.json").read_text())
-        self.assertIn("organization.subscription.current_period_end", fields["claude"])
-        self.assertNotIn(str(int(renew)), json.dumps(fields))  # names only, never values
-        m.set_subscription(x.id, renew + 86400, ends=False)
-        self.assertEqual(self.by_email(m, "x@example.com").subscription, {"at": renew + 86400, "ends": False, "source": "manual"})
-        profile_calls = len([c for c in self.api.calls if c == "/claude/profile"])
-        m.refresh(force=True)
-        self.assertEqual(len([c for c in self.api.calls if c == "/claude/profile"]), profile_calls)  # once a day
-
-    def test_codex_cancelled_subscription_and_banked_resets(self):
-        from account_switcher.providers import banked_resets
-        m = self.manager()
-        m.sync_live()
-        end = time.time() + 9 * 86400
-        # Cancellation flag beside the entitlement, as ChatGPT's account check can report it.
-        self.api.codex_check["at-x"] = {"accounts": {"acct-x": {
-            "entitlement": {"expires_at": end, "has_active_subscription": True},
-            "last_active_subscription": {"will_renew": False}}}}
-        self.api.codex_usage["at-x"] = dict(codex_usage(5, 5), rate_limit=dict(codex_usage(5, 5)["rate_limit"], available_resets=2))
-        m.refresh(force=True)
-        x = self.by_email(m, "x@example.com")
-        self.assertEqual(x.subscription["ends"], True)
-        self.assertAlmostEqual(x.subscription["at"], end, delta=1)
         self.assertEqual(x.credits["resets"], 2)
-        self.assertIsNone(banked_resets({"rate_limit": {"reset_at": 1, "limit_window_seconds": 5}}))
         fields = json.loads((self.vault.root / "subscription-fields.json").read_text())
         self.assertIn("rate_limit.available_resets", fields["codex-usage"])
+        m.set_subscription(x.id, renew, ends=True)
+        self.assertEqual(self.by_email(m, "x@example.com").subscription, {"at": renew, "ends": True, "source": "manual"})
+        m.set_subscription(x.id, None, False)
+        self.assertIsNone(self.by_email(m, "x@example.com").subscription)
 
-    def test_real_response_shapes(self):
-        """Shapes from the user's subscription-fields.json (names only, values made up)."""
-        from account_switcher.providers import next_monthly
-        m = self.manager()
-        m.sync_live()
-        start = time.time() - (40 * 86400)
-        self.api.claude_profile["at-a"] = {"account": {"has_claude_max": True},
-                                          "organization": {"subscription_status": "active", "subscription_created_at": start}}
-        self.api.codex_usage["at-x"] = dict(codex_usage(5, 5), email="x@example.com", user_id="u-1",
-                                            rate_limit_reset_credits={"available_count": 1, "applicable_available_count": 1})
-        self.api.codex_check["at-x"] = {"accounts": {"acct-x": {"entitlement": {"renews_at": None, "cancels_at": time.time() + 8 * 86400,
-                                                                               "expires_at": time.time() + 8 * 86400}}}}
-        m.refresh(force=True)
-        a, x = self.by_email(m, "a@example.com"), self.by_email(m, "x@example.com")
-        self.assertEqual(a.subscription["ends"], False)
-        self.assertTrue(a.subscription["estimated"])
-        self.assertAlmostEqual(a.subscription["at"], next_monthly(start), delta=1)
-        self.assertGreater(a.subscription["at"], time.time())
-        self.assertLess(a.subscription["at"], time.time() + 32 * 86400)
-        self.assertEqual(x.subscription["ends"], True)
-        self.assertEqual(x.credits["resets"], 1)
-        # A cancelled Claude subscription, picked up because the detection logic changed.
-        self.api.claude_profile["at-a"]["organization"]["subscription_status"] = "canceled"
-        m.meta["accounts"][a.id]["subscriptionLogic"] = 1
-        m.refresh(force=True)
-        self.assertEqual(self.by_email(m, "a@example.com").subscription["ends"], True)
+    def test_a_passed_renewal_moves_to_next_month_and_an_end_stays(self):
+        from account_switcher.live import subscription_view
+        past = time.time() - 3 * 86400
+        renews = subscription_view({"subscriptionManual": {"at": past, "ends": False}})
+        self.assertGreater(renews["at"], time.time())
+        self.assertLess(renews["at"], time.time() + 32 * 86400)
+        self.assertEqual(subscription_view({"subscriptionManual": {"at": past, "ends": True}})["at"], past)
+        self.assertIsNone(subscription_view({"subscription": {"at": time.time() + 86400, "ends": False}}))  # an old detected date is ignored
 
     def test_next_monthly_handles_month_ends(self):
-        from datetime import datetime, timezone
-        from account_switcher.providers import next_monthly
-        start = datetime(2026, 1, 31, 12, tzinfo=timezone.utc).timestamp()
-        now = datetime(2026, 2, 10, tzinfo=timezone.utc).timestamp()
-        self.assertEqual(datetime.fromtimestamp(next_monthly(start, now), timezone.utc).date().isoformat(), "2026-02-28")
-
+        from datetime import datetime
+        from account_switcher.live import next_monthly
+        start = datetime(2026, 1, 31, 12).timestamp()
+        now = datetime(2026, 2, 10).timestamp()
+        self.assertEqual(datetime.fromtimestamp(next_monthly(start, now)).date().isoformat(), "2026-02-28")
 
 
 class WatchedRefreshTests(unittest.TestCase):

@@ -276,13 +276,13 @@ class Controller:
     def action(self, action, body):
         if self.closed:
             raise RuntimeError("The server is shutting down")
-        if action not in {"resumeSession", "waitNearReset", "installMod", "checkMod", "preferences", "swap", "reset", "refresh", "add", "remove", "subscription", "compact", "taskbar", "names", "rename", "startup", "checkUpdate", "installUpdate", "clock", "afkSkipLarge", "jevCompact", "jevKey", "openWindow", "swapWindow", "highlightWindow", "perWindow", "resetAlerts", "jevAuto"}:
+        if action not in {"resumeSession", "waitNearReset", "installMod", "uninstallMod", "checkMod", "preferences", "swap", "reset", "refresh", "add", "remove", "subscription", "compact", "taskbar", "names", "rename", "startup", "checkUpdate", "installUpdate", "clock", "afkSkipLarge", "jevCompact", "jevKey", "openWindow", "swapWindow", "highlightWindow", "perWindow", "resetAlerts", "jevAuto"}:
             raise ValueError("Unknown action")
         if action in {"names", "rename"}:  # name mode (screen sharing) and account names; instant
             self.set_names(action, body)
             self.notify("changed", None)
             return
-        if action in ("installMod", "checkMod"):  # the optional Claude Code mod (Settings)
+        if action in ("installMod", "uninstallMod", "checkMod"):  # the optional Claude Code mod (Settings)
             self.mod_action(action)
             return
         if action == "resumeSession":  # answer to "continue this large session?"; instant
@@ -612,6 +612,18 @@ class Controller:
         self.mod_busy = "installing"
         self.notify("changed", None)
 
+        def remove():
+            error = mod.uninstall()
+            self.mod_busy = ("Claude Code not found" if "isn't installed" in error else "Uninstall failed · see log") if error else None
+            if error:
+                self.notify("log", "Claude Code mod: " + error)
+            else:
+                self.note_mod_installed(False)
+                self.mod_seen = 0.0
+                self.set_mod_seen(0.0)  # puts the user's own status line back
+                self.notify("log", "Claude Code mod uninstalled: open sessions drop it after /reload-plugins")
+            self.notify("changed", None)
+
         def work():
             state_file = self.gateway.integrations.state_file if getattr(self.gateway, "integrations", None) else None
             error = mod.install(state_file) if state_file else "LimitSwitcher isn't ready yet; try again in a moment"
@@ -630,7 +642,7 @@ class Controller:
                     self.gateway.manager.save()
                 self.notify("log", "Claude Code mod installed: open sessions pick it up after /reload-plugins")
             self.notify("changed", None)
-        threading.Thread(target=work, daemon=True, name="mod-install").start()
+        threading.Thread(target=remove if action == "uninstallMod" else work, daemon=True, name="mod-install").start()
 
     def afk_enabled(self):
         return bool(self.gateway.manager.meta.get("afk")) if self.live else self.afk

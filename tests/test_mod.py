@@ -49,6 +49,17 @@ class ModCommandTests(unittest.TestCase):
         self.assertIn(["update", "jev-compact@limitswitcher"], calls)
         self.assertEqual(calls[-1], ["uninstall", "limit-status@limitswitcher"])  # its name before 1.3.8, if there
 
+    def test_uninstall_removes_both_plugins_and_a_missing_one_is_fine(self):
+        calls = []
+        with mock.patch.object(mod, "_run", side_effect=lambda args, timeout: calls.append(args) or done()):
+            self.assertIsNone(mod.uninstall())
+        self.assertEqual(calls, [["uninstall", "limitswitcher@limitswitcher"], ["uninstall", "jev-compact@limitswitcher"],
+                                 ["uninstall", "limit-status@limitswitcher"]])
+        with mock.patch.object(mod, "_run", return_value=done(code=1, err='Plugin "x" not found in installed plugins')):
+            self.assertIsNone(mod.uninstall())
+        with mock.patch.object(mod, "_run", return_value=done(code=1, err="permission denied")):
+            self.assertEqual(mod.uninstall(), "permission denied")
+
     def test_install_is_fine_when_already_there_and_says_why_when_not(self):
         with mock.patch.object(mod, "_run", return_value=done(code=1, err="Marketplace already exists")):
             self.assertIsNone(mod.install("/s"))

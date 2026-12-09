@@ -309,7 +309,6 @@ def subscription_text(account):
     when = days_text(sub["at"]) if sub.get("at") else None
     if not when:
         return None, None
-    when = ("~" if sub.get("estimated") else "") + when
     return (f"Ends {when}", WARN if ends_soon(sub) else MUTED) if sub.get("ends") else (f"Renews {when}", MUTED)
 
 

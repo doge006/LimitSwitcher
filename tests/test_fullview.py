@@ -181,6 +181,13 @@ class FullViewTests(unittest.TestCase):
         self.click("settings")
         self.click("mod:install")
         self.assertIn(("installMod", {}), self.controller.calls)
+        self.assertFalse(any(a == "mod:uninstall" for _, hits in self.view.overlay_hits for _, a, _ in hits))  # nothing to uninstall
+
+    def test_settings_uninstalls_an_installed_claude_code_mod(self):
+        self.view.set_state(state(mod={"status": "active"}))
+        self.click("settings")
+        self.click("mod:uninstall")
+        self.assertIn(("uninstallMod", {}), self.controller.calls)
 
     def test_remove_asks_first(self):
         self.view.mouse_move(700, 200)  # over the second Claude card: its Remove button fades in
