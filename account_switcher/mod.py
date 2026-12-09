@@ -99,6 +99,23 @@ def install(state_file, source=REPO):
         return f"Couldn't run Claude Code ({type(error).__name__})"
 
 
+def uninstall():
+    """Remove both plugins (and the old-named one) and this app's marketplace. Returns None when done,
+    else a short reason. A plugin that isn't there is fine."""
+    try:
+        for plugin in (PLUGIN_ID, JEV_ID):
+            done = _run(["uninstall", plugin], TIMEOUT)
+            if done.returncode != 0 and "not found" not in (done.stdout + done.stderr).lower():
+                return _why(done)
+        _run(["uninstall", OLD_PLUGIN_ID], TIMEOUT)
+        # The marketplace stays: Install re-adds it anyway, and removing it could take other plugins installed from it.
+        return None
+    except FileNotFoundError as error:
+        return str(error)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Couldn't run Claude Code ({type(error).__name__})"
+
+
 def configure(state_file):
     """Tell the installed plugins where this app's files are (they move when the data folder does).
     Returns None when done, else a short reason."""

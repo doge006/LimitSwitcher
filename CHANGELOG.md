@@ -2,6 +2,11 @@
 
 The highlights of each release, newest first. The full notes for each version are on its [release page](https://github.com/doge006/LimitSwitcher/releases).
 
+## [1.4.28](https://github.com/doge006/LimitSwitcher/releases/tag/v1.4.28) (2026-12-09)
+
+- Added: **Uninstall** for the Claude Code Status mod in Settings. Before, it could only be reinstalled.
+- Changed: subscription renewal and end dates are no longer guessed from the providers. Set them yourself with **Set renewal date** on each card.
+
 ## [1.4.27](https://github.com/doge006/LimitSwitcher/releases/tag/v1.4.27) (2026-11-24)
 
 - Fixed: with **Separate accounts per window** on, Claude Code's Remote Control disappeared, because the router's `ANTHROPIC_BASE_URL` turns it off. `claude --remote-control` now starts an unrouted window.

@@ -150,22 +150,6 @@ def _jwt_payload(token):
         return {}
 
 
-# ---------- subscription renewal / end (best effort) ----------
-DATE_KEYS = ("current_period_end", "renews_at", "renewal_date", "next_billing_date", "next_billing_at",
-             "next_charge_date", "period_end", "billing_period_end", "subscription_expires_at", "expires_at",
-             "active_until", "chatgpt_subscription_active_until")
-CANCEL_DATE_KEYS = ("cancel_at", "cancels_at", "ends_at")
-
-
-def _ts(value):
-    """ISO string or epoch (s/ms) -> epoch seconds, or None."""
-    if isinstance(value, bool) or value in (None, ""):
-        return None
-    if isinstance(value, (int, float)):
-        return value / 1000 if value > 1e11 else float(value)
-    return _iso_ts(value)
-
-
 def key_paths(data, prefix=""):
     """Field names only (never values), for diagnosing which fields an endpoint offers."""
     paths = []
@@ -177,54 +161,6 @@ def key_paths(data, prefix=""):
     elif isinstance(data, list) and data:
         paths += key_paths(data[0], prefix + "[]")
     return paths
-
-
-def subscription_from(data):
-    """(renews_or_ends_at, ends) from an account/billing payload.
-
-    ends: True when set to end, False when it says it will renew, None when unknown.
-    """
-    found, ends = None, None
-    stack = [data]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            for key, value in node.items():
-                k = str(key).lower()
-                if k in CANCEL_DATE_KEYS and _ts(value):
-                    found, ends = _ts(value), True
-                elif k in DATE_KEYS and found is None and _ts(value):
-                    found = _ts(value)
-                elif k == "cancel_at_period_end" and isinstance(value, bool):
-                    ends = True if value else (ends if ends else False)
-                elif k in ("will_renew", "auto_renew", "autorenew", "is_auto_renew") and isinstance(value, bool):
-                    ends = True if not value else (ends if ends else False)
-                elif k in ("subscription_status",) and str(value).lower() in ("canceled", "cancelled", "non_renewing", "ending"):
-                    ends = True
-                elif isinstance(value, (dict, list)):
-                    stack.append(value)
-        elif isinstance(node, list):
-            stack.extend(node)
-    return found, ends
-
-
-def next_monthly(start, now=None):
-    """Next monthly anniversary of a subscription start (Claude reports only the start)."""
-    if not start:
-        return None
-    import calendar
-    from datetime import datetime, timezone
-    now = now or time.time()
-    first = datetime.fromtimestamp(start, timezone.utc)
-    year, month = first.year, first.month
-    while True:
-        day = min(first.day, calendar.monthrange(year, month)[1])
-        candidate = first.replace(year=year, month=month, day=day).timestamp()
-        if candidate > now:
-            return candidate
-        month += 1
-        if month > 12:
-            year, month = year + 1, 1
 
 
 def banked_resets(body):
@@ -421,27 +357,6 @@ class Claude:
                          "resetsAt": _iso_ts(overage.get("resets_at")), "scope": "model"})
         return rows
 
-    PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
-
-    def subscription(self, secret):
-        """(at, ends, field names) from Claude's account profile; best effort, at most daily."""
-        oauth = secret["credentials"]["claudeAiOauth"]
-        _, body = _http("GET", self.PROFILE_URL, {"Authorization": "Bearer " + oauth["accessToken"],
-                                                  "anthropic-beta": "oauth-2025-04-20", "Accept": "application/json",
-                                                  "User-Agent": CLAUDE_CODE_AGENT})
-        at, ends = subscription_from(body or {})
-        estimated = False
-        org = (body or {}).get("organization") or {}
-        status = str(org.get("subscription_status") or "").lower()
-        if status in ("canceled", "cancelled", "non_renewing", "ending", "expired"):
-            ends = True
-        elif status in ("active", "trialing", "past_due") and ends is None:
-            ends = False
-        if at is None:
-            at = next_monthly(_ts(org.get("subscription_created_at")))
-            estimated = at is not None
-        return at, ends, key_paths(body or {}), estimated
-
     @staticmethod
     def credits(body):
         """Extra usage (pay-as-you-go credits) from the usage response, if reported."""
@@ -587,31 +502,6 @@ class Codex:
             max(rows, key=lambda r: r["used"])["used"] = 100.0  # provider says blocked even if rounding says otherwise
         order = {"five_hour": 0, "weekly": 1, "monthly": 2}
         return sorted(rows, key=lambda r: order.get(r["key"], 3))
-
-    CHECK_URL = "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27"
-
-    def subscription(self, secret):
-        """(at, ends, field names): paid-through date from the login token; cancellation best effort."""
-        tokens = secret["auth"]["tokens"]
-        claims = _jwt_payload(tokens.get("id_token")).get("https://api.openai.com/auth") or {}
-        at = _ts(claims.get("chatgpt_subscription_active_until"))
-        ends, paths = None, ["id_token." + k for k in claims]
-        headers = {"Authorization": "Bearer " + tokens["access_token"], "User-Agent": "codex-cli", "Accept": "application/json"}
-        if tokens.get("account_id"):
-            headers["ChatGPT-Account-Id"] = tokens["account_id"]
-        try:
-            _, body = _http("GET", self.CHECK_URL, headers)
-            accounts = (body or {}).get("accounts") if isinstance(body, dict) else None
-            account = accounts.get(tokens.get("account_id") or "") if isinstance(accounts, dict) else None
-            source = account if isinstance(account, dict) else (body or {})
-            # Read the whole account entry: the period end sits in "entitlement" but the
-            # renew/cancel flag can live beside it (e.g. last_active_subscription.will_renew).
-            api_at, ends = subscription_from(source if isinstance(source, dict) else {})
-            at = api_at or at
-            paths += key_paths(body or {})
-        except ProviderError:
-            pass  # the token date alone is still useful
-        return at, ends, paths
 
     def login_command(self, directory):
         return ["codex", "login"], {"CODEX_HOME": str(directory)}

@@ -115,7 +115,7 @@ def subscription_text(account):
         return ""
     days = int((sub["at"] - time.time()) // 86400)
     when = f"in {days}d" if days >= 1 else "today"
-    return f"{'Ends' if sub.get('ends') else 'Renews'} {'~' if sub.get('estimated') else ''}{date_text(sub['at'])} · {when}"
+    return f"{'Ends' if sub.get('ends') else 'Renews'} {date_text(sub['at'])} · {when}"
 
 
 def credits_items(account):
@@ -1098,7 +1098,7 @@ MOD_NAME = "Claude Code Status mod"
 SETTINGS_W = 440  # room for readable slot labels and their dropdown chevrons
 MOD_TEXT_W = 250  # beside the button
 MOD_TEXT = {"active": ("Active · feeding usage live", GOOD), "update": ("Update to add Jev compaction", WARN), "installed": ("Installed · run /reload-plugins in an open session", WARN),
-            "installing": ("Installing…", WARN), "missing": ("Not installed", MUTED), "unknown": ("Not installed", MUTED)}
+            "installing": ("Working…", WARN), "missing": ("Not installed", MUTED), "unknown": ("Not installed", MUTED)}
 
 
 def mod_row(state):
@@ -1251,6 +1251,15 @@ def settings_menu(image, scale, state, ui, x, y, prefs):
                 c.outline(bx, ry + 15, bw, 28, 7, LINE_STRONG)
                 c.text(bx + bw / 2, ry + 29, label, 12, TEXT, anchor="mm", bg=base)
             hits.append(((bx, ry + 15, bw, 28), "mod:install", "hand"))
+            if status in ("active", "installed", "update"):  # installed: it can be taken off again
+                uw = text_w("Uninstall", 12) + 24
+                ux = bx - 6 - uw
+                hot = ui.hover == "mod:uninstall"
+                base = SURFACE_2 if not hot else blend((255, 255, 255), SURFACE_2, .06)
+                c.rect(ux, ry + 15, uw, 28, 7, base + (255,))
+                c.outline(ux, ry + 15, uw, 28, 7, LINE_STRONG)
+                c.text(ux + uw / 2, ry + 29, "Uninstall", 12, TEXT, anchor="mm", bg=base)
+                hits.append(((ux, ry + 15, uw, 28), "mod:uninstall", "hand"))
         # Jev compaction is a part of the mod, off until it's switched on: under the mod's own row
         ry = y + h - 8 - jev_h
         c.line(x + 14, ry + 2, w - 28, LINE)
@@ -1383,14 +1392,13 @@ def date_editor(image, scale, ui, x, y):
             hits.append(((cx + 3, ry + 1, cw - 6, 28), f"ed-day:{day}", "hand"))
         ry += 30
     ry += 8
-    note = {"auto": "Detected from your account. Change it if it is wrong.", "manual": "Set by you."}.get(
-        ed.get("source"), "Not reported by the provider. Enter it from your billing page.")
+    note = "Set by you." if ed.get("source") == "manual" else "Enter it from your billing page."
     for i, line in enumerate(wrap(note, 11.5, w - 28)[:2]):
         c.text(x + 14, ry + 12 + i * 16, line, 11.5, FAINT)
     ry += 34 + 12
     bx = x + w - 14
     for action, label, primary in (("ed-save", "Save", True), ("ed-cancel", "Cancel", False)) + \
-            ((("ed-clear", "Use detected", False),) if ed.get("source") == "manual" else ()):
+            ((("ed-clear", "Clear", False),) if ed.get("source") == "manual" else ()):
         bw = text_w(label, 13) + 28
         bx -= bw
         hot = hover == action

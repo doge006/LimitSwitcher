@@ -18,11 +18,7 @@ What the app changes on your machine, and how it talks to the providers, is in [
   - Codex: 5-hour, weekly or 30-day windows, plus credits.
 
   These are read-only status endpoints, the same ones behind Claude Code's `/usage` and ChatGPT's usage page. **Checking usage does not use any of your quota.**
-- **Subscription:** "Renews Oct 14" or "Ends Oct 14" shows when a subscription renews or has been cancelled.
-  - Codex: the paid-through date comes from its login token; cancellation is read best-effort from ChatGPT's account check.
-  - Claude: its profile reports only when the subscription started and whether it's active or cancelled. The renewal is estimated as the next monthly anniversary and shown with a ~ (e.g. "Renews ~Oct 14").
-  - Both are checked at most once a day. When nothing is reported, click **Set renewal date** on the card; a date you enter always wins.
-  - The names of the fields these endpoints return (never their values) are kept in `subscription-fields.json`, to help match the detection to real responses.
+- **Subscription:** "Renews Oct 14" or "Ends Oct 14" shows when a subscription renews or has been cancelled. You set it yourself: click **Set renewal date** on the card, pick the day from your billing page, and choose Renews or Ends. A renewal date that passes moves on to the same day next month. **Clear** removes it. Nothing is looked up from the providers.
 - **Usage limit resets:** banked resets are shown for Codex, which reports them. Claude's usage response doesn't include its free resets (they appear only in Claude's settings), so none are shown for Claude.
 - **Token ownership:** each account should be managed from here only. If the same account is also signed in elsewhere and refreshes its token there, this copy expires and shows "Sign in again". The in-use account's token is never refreshed by this app; that stays with Claude Code / Codex.
 
