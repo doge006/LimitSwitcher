@@ -30,6 +30,7 @@ class Account:
     window: int = 0             # that window's number in the list
     signed_out: bool = False    # in use, but the client's login file has no login: a switch to it puts it back
     unsubscribed: bool = False  # a Free account (subscription ended): no usage, nothing to switch to
+    daily: list = None          # [(day start, % of the weekly limit used that day)], last 7 days (insights.py)
 
     def account_windows(self):
         return [w for w in self.windows() if w["scope"] == "account"]
@@ -108,9 +109,16 @@ class Router:
         return account
 
 
+def demo_daily(now, pattern):
+    """Sample per-day weekly usage for the demo's chart: [(day start, percent)], oldest first."""
+    t = time.localtime(now)
+    today = time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 0, 0, 0, 0, 0, -1))
+    return [(today - 86400 * (len(pattern) - 1 - i), float(p)) for i, p in enumerate(pattern)]
+
+
 def demo_accounts():
     now = time.time()
-    return [
+    accounts = [
         Account("claude-a", "claude", "Claude · Personal (synthetic)", 64, 42, now + 7200, now + 3 * 86400,
                 plan="Max 5x", email="personal@example.com", model_windows=(("Weekly · Fable", 40, now + 3 * 86400),)),
         Account("claude-b", "claude", "Claude · Second (synthetic)", 18, 27, now + 12600, now + 5 * 86400,
@@ -120,3 +128,6 @@ def demo_accounts():
         Account("codex-b", "codex", "Codex · Second (synthetic)", 8, 12, now + 14400, now + 6 * 86400,
                 plan="Plus", email="second@example.com"),
     ]
+    for account, pattern in zip(accounts, ((6, 11, 4, 0, 9, 14, 7), (2, 5, 8, 3, 0, 6, 3), (12, 9, 15, 6, 3, 0, 6), (1, 0, 3, 2, 4, 0, 2))):
+        account.daily = demo_daily(now, pattern)
+    return accounts

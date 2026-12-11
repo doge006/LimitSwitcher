@@ -10,6 +10,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 
 from .demo import DemoGateway
+from . import insights
 from .core import next_account
 from .local_http import LocalServer
 
@@ -56,6 +57,10 @@ class Controller:
         self.room = {}    # provider -> whether any of its accounts had room, at the last change
         self.alerts = []  # recent reset alerts for the mod to toast: {"id", "at", "text"}
         self.alerts_total = 0
+        self.usage_alerts_on = True  # a heads-up at 75% and 90% of a limit in use, and when a 5-hour limit resets
+        self.usage_alerts = insights.UsageAlerts()
+        self.alert_lock = threading.Lock()
+        self.on_alert = None  # the host's notification: on_alert(title, body)
         self.labels = {}         # account id -> name (demo; real accounts keep theirs in the metadata)
         self.session_models = {}  # session -> (model, effort) from its status line, for /limits
         self.closed = False
@@ -111,6 +116,7 @@ class Controller:
     def notify(self, kind, value):
         if kind == "accounts":
             self.check_resets()
+            self.check_usage_alerts()
         with self.condition:
             if kind == "log":
                 self.log_total += 1
@@ -143,6 +149,40 @@ class Controller:
                 self.alerts_total += 1
                 self.alerts.append({"id": f"reset-{self.alerts_total}-{int(now)}", "at": now,
                                     "text": f"⇄ LimitSwitcher · {provider.title()} has room again: {view['name']}'s limit has reset"})
+
+    def usage_alerts_enabled(self):
+        return bool(self.gateway.manager.meta.get("usageAlerts", True)) if self.live else self.usage_alerts_on
+
+    def check_usage_alerts(self):
+        """Usage alerts for the accounts in use: a heads-up once a limit passes 75% and again at 90%,
+        and a note when a 5-hour limit that had passed 75% resets. Each once per window. Shown by the
+        tray as a notification, and in Claude Code (with the mod) as a toast."""
+        router = getattr(getattr(self, "gateway", None), "router", None)
+        if router is None:
+            return
+        active = dict(router.active)
+        accounts = [a for a in router.accounts if active.get(a.provider) == a.id]
+        views = [account_view(a, True) for a in accounts]
+        self.names(views)
+        clock24, now = self.clock_24(), time.time()
+        found = []
+        with self.alert_lock:  # several threads report usage: each crossing is announced once
+            for view in views:
+                for kind, window, level in self.usage_alerts.check(view["id"], view["windows"]):
+                    found.append(insights.alert_text(kind, view["provider"], view["name"], window, level, now, clock24))
+        if not found or not self.usage_alerts_enabled():
+            return
+        with self.condition:
+            for title, body in found:
+                self.alerts_total += 1
+                self.alerts.append({"id": f"usage-{self.alerts_total}-{int(now)}", "at": now,
+                                    "text": f"⇄ LimitSwitcher · {title}: {body}"})
+        if self.on_alert:
+            for title, body in found:
+                try:
+                    self.on_alert(title, body)
+                except Exception:
+                    pass
 
     def alerts_for(self, body):
         """For a session's mod: the reset alerts of the last few minutes (it toasts each id once)."""
@@ -236,6 +276,11 @@ class Controller:
             next_use[provider] = candidate.id if candidate else None
         name_mode = self.names(accounts)
         auto_swap = router.auto_swap
+        counts = {}
+        for view in accounts:  # one account per provider: nothing to switch to, so switching stays out of sight
+            if not view.get("unsubscribed"):
+                counts[view["provider"]] = counts.get(view["provider"], 0) + 1
+        one_account = bool(accounts) and all(n <= 1 for n in counts.values())
         windows = self.gateway.manager.windows() if self.live else []  # outside the lock, like the accounts
         # Outside it too: a usage limit's answer holds afk_lock while it posts (refresh -> notify), so
         # taking afk_lock under this lock deadlocks the app's whole local API (tray, mod, status line).
@@ -246,6 +291,7 @@ class Controller:
                 "mode": "live" if self.live else "demo",
                 "accounts": accounts,
                 "nextUse": next_use,
+                "oneAccount": one_account,
                 "autoSwap": auto_swap, "afk": self.afk_enabled(),
                 "compact": bool(self.gateway.manager.meta.get("compactPanel")) if self.live else self.compact,
                 "taskbar": bool(self.gateway.manager.meta.get("taskbarView", True)) if self.live else self.taskbar,
@@ -257,6 +303,7 @@ class Controller:
                 "update": dict(self.update),
                 "clock24": self.clock_24(),
                 "resetAlerts": bool(self.gateway.manager.meta.get("resetAlerts", True)) if self.live else self.reset_alerts,
+                "usageAlerts": self.usage_alerts_enabled(),
                 "mod": self.mod_state(),
                 "pendingResumes": pending,
                 "waitNearReset": bool(self.gateway.manager.meta.get("waitNearReset", True)) if self.live else self.wait_near_reset,
@@ -276,7 +323,7 @@ class Controller:
     def action(self, action, body):
         if self.closed:
             raise RuntimeError("The server is shutting down")
-        if action not in {"resumeSession", "waitNearReset", "installMod", "uninstallMod", "checkMod", "preferences", "swap", "reset", "refresh", "add", "remove", "subscription", "compact", "taskbar", "names", "rename", "startup", "checkUpdate", "installUpdate", "clock", "afkSkipLarge", "jevCompact", "jevKey", "openWindow", "swapWindow", "highlightWindow", "perWindow", "resetAlerts", "jevAuto"}:
+        if action not in {"resumeSession", "waitNearReset", "installMod", "uninstallMod", "checkMod", "preferences", "swap", "reset", "refresh", "add", "remove", "subscription", "compact", "taskbar", "names", "rename", "startup", "checkUpdate", "installUpdate", "clock", "afkSkipLarge", "jevCompact", "jevKey", "openWindow", "swapWindow", "highlightWindow", "perWindow", "resetAlerts", "usageAlerts", "jevAuto"}:
             raise ValueError("Unknown action")
         if action in {"names", "rename"}:  # name mode (screen sharing) and account names; instant
             self.set_names(action, body)
@@ -365,6 +412,15 @@ class Controller:
                     self.gateway.manager.meta["resetAlerts"] = on
                     self.gateway.manager.save()
             self.reset_alerts = on
+            self.notify("changed", None)
+            return
+        if action == "usageAlerts":  # a heads-up at 75% and 90% of a limit in use; instant
+            on = bool(body.get("on"))
+            if self.live:
+                with self.gateway.manager.lock:
+                    self.gateway.manager.meta["usageAlerts"] = on
+                    self.gateway.manager.save()
+            self.usage_alerts_on = on
             self.notify("changed", None)
             return
         if action == "clock":  # 24-hour clock in the full view; instant
@@ -784,7 +840,7 @@ def account_view(account, active):
     """JSON shape the dashboard and tray use for one account."""
     view = asdict(account)
     view.pop("usage", None)
-    view.update(active=active, eligible=account.eligible, windows=account.windows(),
+    view.update(active=active, eligible=account.eligible, windows=insights.with_pace(account.windows()),
                 headroom=account.headroom, renewsAt=account.renews_at,
                 name=account.email or account.alias.split(" · ")[-1].replace(" (synthetic)", ""))
     return view

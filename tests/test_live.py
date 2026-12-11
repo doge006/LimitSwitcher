@@ -185,6 +185,18 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(saved, "rt-a2")  # a's newest tokens, not the used-up ones
         self.assertFalse(lock.exists())
 
+    def test_usage_checks_keep_a_history_for_the_7_day_chart(self):
+        m = self.manager()
+        m.sync_live()
+        m.refresh(force=True)
+        a = self.by_email(m, "a@example.com")
+        self.assertEqual(len(a.daily), 7)  # a day's worth of samples is a chart (nothing used yet today)
+        self.assertTrue((self.vault.root / "history.json").exists())
+        history = json.loads((self.vault.root / "history.json").read_text())
+        self.assertEqual(history[a.id]["weekly"][-1][1], 20.0)
+        m.remove(a.id)
+        self.assertNotIn(a.id, json.loads((self.vault.root / "history.json").read_text()))
+
     def test_imports_live_logins_and_reads_usage(self):
         m = self.manager()
         m.sync_live()

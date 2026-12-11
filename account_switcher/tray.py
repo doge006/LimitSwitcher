@@ -72,14 +72,15 @@ def tooltip(state):
         if account:
             status = f"{headroom(account):.0f}% left" if account["eligible"] else "limit reached"
             lines.append(f"{title}: {short_name(account)} · {status}")
-    modes = ["Auto swap" if state["autoSwap"] else "Manual"] + (["Auto resume"] if state["afk"] else [])
-    lines.append(" · ".join(modes))
+    modes = ([] if state.get("oneAccount") else ["Auto swap" if state["autoSwap"] else "Manual"]) + (["Auto resume"] if state["afk"] else [])
+    if modes:
+        lines.append(" · ".join(modes))
     return "\n".join(lines)[:127]  # Windows tooltip limit
 
 
 def menu_signature(state):
     """Everything the menu shows; the menu is rebuilt only when this changes."""
-    return (state["autoSwap"], state["afk"], state["busy"],
+    return (state["autoSwap"], state["afk"], state["busy"], state.get("oneAccount"),
             tuple((p["session"], p["tokens"]) for p in state.get("pendingResumes") or []))
 
 
@@ -235,6 +236,7 @@ class Tray:
         controller.quit_app = self.quit
         controller.on_update_available = lambda version: self.icon.notify(
             f"Version {version} is available. Update from the full view's Settings.", APP)
+        controller.on_alert = lambda title, body: self.icon.notify(body, title)  # usage alerts (75%, 90%, reset)
         # Opened again (Start menu, shortcut): this copy opens the full view, so it is sized by
         # the DPI-aware process and an open one is brought to the front instead of a second one.
         server.show = self.open_full_view
@@ -290,8 +292,9 @@ class Tray:
                                    self.resume(item["session"], True))
             yield pystray.MenuItem("Don't continue it", self.resume(item["session"], False))
             yield pystray.Menu.SEPARATOR
-        yield pystray.MenuItem("Auto swap", self.toggle("autoSwap"),
-                               checked=lambda _: state["autoSwap"], enabled=not state["busy"])
+        if not state.get("oneAccount"):  # with one account per provider there is nothing to swap to
+            yield pystray.MenuItem("Auto swap", self.toggle("autoSwap"),
+                                   checked=lambda _: state["autoSwap"], enabled=not state["busy"])
         yield pystray.MenuItem("Auto resume", self.toggle("afk"),
                                checked=lambda _: state["afk"], enabled=not state["busy"])
         yield pystray.Menu.SEPARATOR

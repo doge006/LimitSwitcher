@@ -15,7 +15,7 @@ import time
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from . import flyout_render as fr
+from . import flyout_render as fr, insights
 from .clock import clock_12h  # noqa: F401  (also used from here)
 
 # Colours (the web full view's palette)
@@ -407,12 +407,23 @@ def identity_height(account, name_mode):
     return max(38, h)
 
 
+CHART_H = 74  # the card's 7-day chart: its caption, the values, the bars and the days
+
+
+def chart_days(account):
+    """[(day start, percent)] for the card's 7-day chart, or [] when there's nothing to show."""
+    days = account.get("daily") or []
+    return days if any(value > 0 for _, value in days) else []
+
+
 def card_height(account, name_mode):
     h = 16 + identity_height(account, name_mode) + 14
     windows = account.get("windows") or []
     h += len(windows) * 50 + max(0, len(windows) - 1) * 11 if windows else 28
     if credits_items(account):
         h += 11 + 18
+    if chart_days(account):
+        h += 14 + CHART_H
     return h + 14 + 13 + 32 + 14
 
 
@@ -614,7 +625,12 @@ def card_content(c, account, w, h, ui, name_mode, live, locked):
         live_parts.append(("pct", (aid, win["key"]), w - 18 - text_w(" left", 12), y + 14, left))
         c.rect(18, y + 24, w - 36, 6, 3, TRACK)
         live_parts.append(("bar", (aid, win["key"]), 18, y + 24, w - 36, left))
-        c.text(18, y + 46, reset_text(win.get("resetsAt"), not win.get("used", 0)), 11.5, FAINT)
+        reset = reset_text(win.get("resetsAt"), not win.get("used", 0))
+        c.text(18, y + 46, reset, 11.5, FAINT)
+        room = w - 36 - text_w(reset, 11.5) - 14  # the pace sits at the right of the reset time, when it fits
+        pace = next((t for t in insights.pace_words(win, clock24=CLOCK_24) if text_w(t, 11.5) <= room), None)
+        if pace:
+            c.text(w - 18, y + 46, pace, 11.5, WARN if (win.get("pace") or {}).get("runsOutAt") else FAINT, anchor="rs")
         y += 50 + 11
     if windows:
         y -= 11
@@ -628,6 +644,11 @@ def card_content(c, account, w, h, ui, name_mode, live, locked):
             c.text(cx, y + 13, label + ": ", 12, MUTED)
             c.text(cx + text_w(label + ": ", 12), y + 13, value, 12, TEXT)
             cx += text_w(label + ": " + value, 12) + 12
+        y += 18
+    days = chart_days(account)
+    if days:  # how much of the weekly limit each of the last 7 days used
+        y += 14
+        draw_chart(c, days, 18, y, w - 36, accent)
 
     # Foot: hint on the left, Remove and the swap button on the right (web .button: 32 tall, radius 8)
     fy = h - 14 - 32
@@ -736,6 +757,25 @@ def card_content(c, account, w, h, ui, name_mode, live, locked):
     return hits, live_parts, border, not eligible and not active
 
 
+def draw_chart(c, days, x, y, w, accent):
+    """The last 7 days' share of the weekly limit, one bar a day, today's in full colour."""
+    c.text(x, y + 12, "Weekly limit used per day", 12, MUTED)
+    c.text(x + w, y + 12, "Last 7 days", 11.5, FAINT, anchor="rs")
+    top = max(10.0, max(value for _, value in days))
+    col = w / len(days)
+    bar_w, base, tall = min(26.0, col * 0.55), y + 60, 30
+    today = len(days) - 1
+    for i, (start, value) in enumerate(days):
+        cx = x + col * i + col / 2
+        c.rect(cx - bar_w / 2, base - tall, bar_w, tall, 3, TRACK)
+        if value > 0:
+            bh = max(2.0, tall * value / top)
+            c.rect(cx - bar_w / 2, base - bh, bar_w, bh, 3, accent + (255 if i == today else 150,))
+            c.text(cx, base - tall - 4, f"{value:.0f}%" if value >= 1 else "<1%", 10, MUTED, anchor="ms")
+        label = "Today" if i == today else time.strftime("%a", time.localtime(start + 3600))
+        c.text(cx, y + CHART_H, label, 10.5, TEXT if i == today else FAINT, anchor="ms")
+
+
 def quiet_button(c, x, y, w, label, hover, visible=1.0):
     """The web's .button.quiet: no fill until hovered, muted text that lightens."""
     bg = mixc(SURFACE, SURFACE_3, hover)
@@ -789,8 +829,9 @@ def topbar_content(c, state, w, ui):
         ui.anchors["add"] = (x, bw)
     # Settings, with the automation state pill and a caret
     busy = state.get("busy")
-    pill = "Working…" if busy else "Auto resume" if state.get("afk") else "Auto swap" if state.get("autoSwap") else "Manual"
-    pill_bg, pill_fg = ((229, 181, 74, 38), WARN) if busy else ((76, 195, 138, 36), GOOD) if (state.get("afk") or state.get("autoSwap")) else (SURFACE_3 + (255,), MUTED)
+    swap = state.get("autoSwap") and not state.get("oneAccount")
+    pill = "Working…" if busy else "Auto resume" if state.get("afk") else "Auto swap" if swap else "Manual"
+    pill_bg, pill_fg = ((229, 181, 74, 38), WARN) if busy else ((76, 195, 138, 36), GOOD) if (state.get("afk") or swap) else (SURFACE_3 + (255,), MUTED)
     pw = text_w(pill, 11, True) + 18
     bw = 14 + text_w("Settings", 13) + 8 + pw + 8 + 12 + 14
     x -= 10 + bw
@@ -1083,8 +1124,12 @@ SETTINGS = (("autoSwap", "Auto swap", "Move to the account whose weekly resets f
             ("afkAll", "Continue every session", "Including large sessions (400k+), automatically"),
             ("waitNearReset", "Wait for a near reset", "No switch when the 5-hour limit resets within 15 min"),
             ("resetAlerts", "Reset alerts", "A toast in Claude Code once a limit frees up"),
+            ("usageAlerts", "Usage alerts", "A heads-up at 75% and 90%, and on a 5-hour reset"),
             ("nameMode", "Name mode", "Names instead of emails, for screen sharing"),
             ("clock24", "24-hour clock", "Reset times like 14:30 instead of 2:30 PM"))
+
+ONE_ACCOUNT_HIDDEN = {"autoSwap", "waitNearReset"}  # with one account per provider there is nothing to switch to
+ONE_ACCOUNT_AFK = ("afk", "Auto resume", "Continue the session once the limit resets")
 
 SUB_SETTINGS = {"afkAll", "jevAuto"}  # Auto resume's and Jev compaction's own: drawn set in under them
 SUB_INDENT = 20
@@ -1156,7 +1201,11 @@ def jev_key_field(c, ui, state, x, y, w, hits):
 def settings_menu(image, scale, state, ui, x, y, prefs):
     w = SETTINGS_W
     rows = list(SETTINGS)
-    if state.get("mode") == "live":
+    one = state.get("oneAccount")
+    if one:  # nothing to switch to: switching's settings stay out of sight, Auto resume waits for the reset
+        rows = [ONE_ACCOUNT_AFK if key == "afk" else (key, title, desc) for key, title, desc in rows
+                if key not in ONE_ACCOUNT_HIDDEN]
+    if state.get("mode") == "live" and not one:
         rows.append(PER_WINDOW)
     if state.get("mode") == "live" and sys.platform == "win32":
         rows.append(("launchAtLogin", "Launch with Windows", "Start in the tray at sign-in"))
