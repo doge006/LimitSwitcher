@@ -51,14 +51,75 @@ class ModCommandTests(unittest.TestCase):
 
     def test_uninstall_removes_both_plugins_and_a_missing_one_is_fine(self):
         calls = []
-        with mock.patch.object(mod, "_run", side_effect=lambda args, timeout: calls.append(args) or done()):
+        listing = json.dumps([
+            {"id": "limitswitcher@limitswitcher", "scope": "user"},
+            {"id": "jev-compact@limitswitcher", "scope": "user"},
+            {"id": "limit-status@limitswitcher", "scope": "user"},
+        ])
+
+        def run(args, timeout, stdin_text=None, cwd=None):
+            calls.append((args, cwd))
+            return done(out=listing) if args == ["list", "--json"] else done()
+
+        with mock.patch.object(mod, "_run", side_effect=run):
             self.assertIsNone(mod.uninstall())
-        self.assertEqual(calls, [["uninstall", "limitswitcher@limitswitcher"], ["uninstall", "jev-compact@limitswitcher"],
-                                 ["uninstall", "limit-status@limitswitcher"]])
+        self.assertEqual(calls, [
+            (["list", "--json"], None),
+            (["uninstall", "limitswitcher@limitswitcher", "--scope", "user"], None),
+            (["uninstall", "jev-compact@limitswitcher", "--scope", "user"], None),
+            (["uninstall", "limit-status@limitswitcher", "--scope", "user"], None),
+        ])
+        with mock.patch.object(mod, "_run", return_value=done(out="[]")):
+            self.assertIsNone(mod.uninstall())
         with mock.patch.object(mod, "_run", return_value=done(code=1, err='Plugin "x" not found in installed plugins')):
             self.assertIsNone(mod.uninstall())
         with mock.patch.object(mod, "_run", return_value=done(code=1, err="permission denied")):
             self.assertEqual(mod.uninstall(), "permission denied")
+
+    def test_uninstall_handles_project_and_local_scopes_and_list_fallback(self):
+        with tempfile.TemporaryDirectory() as project_dir:
+            listing = json.dumps([
+                {"id": "limitswitcher@limitswitcher", "scope": "project", "projectPath": project_dir},
+                {"id": "jev-compact@limitswitcher", "scope": "local", "projectPath": project_dir},
+                {"id": "limitswitcher@limitswitcher", "scope": "user"},
+                {"id": "other@marketplace", "scope": "project", "projectPath": project_dir},
+            ])
+            calls = []
+
+            def run(args, timeout, stdin_text=None, cwd=None):
+                calls.append((args, cwd))
+                return done(out=listing) if args == ["list", "--json"] else done()
+
+            with mock.patch.object(mod, "_run", side_effect=run):
+                self.assertIsNone(mod.uninstall())
+            self.assertEqual(calls, [
+                (["list", "--json"], None),
+                (["uninstall", "limitswitcher@limitswitcher", "--scope", "project"], project_dir),
+                (["uninstall", "jev-compact@limitswitcher", "--scope", "local"], project_dir),
+                (["uninstall", "limitswitcher@limitswitcher", "--scope", "user"], None),
+            ])
+
+        missing = json.dumps([{"id": "limitswitcher@limitswitcher", "scope": "project",
+                               "projectPath": str(Path(project_dir) / "gone")}])
+        calls = []
+        with mock.patch.object(mod, "_run", side_effect=lambda args, timeout, stdin_text=None, cwd=None:
+                               calls.append((args, cwd)) or (done(out=missing) if args == ["list", "--json"] else done())):
+            self.assertIsNone(mod.uninstall())
+        self.assertEqual(calls, [
+            (["list", "--json"], None),
+            (["uninstall", "limitswitcher@limitswitcher", "--scope", "project"], None),
+        ])
+
+        fallback = []
+        with mock.patch.object(mod, "_run", side_effect=lambda args, timeout, stdin_text=None, cwd=None:
+                               fallback.append(args) or (done(code=1) if args == ["list", "--json"] else done())):
+            self.assertIsNone(mod.uninstall())
+        self.assertEqual(fallback, [
+            ["list", "--json"],
+            ["uninstall", "limitswitcher@limitswitcher"],
+            ["uninstall", "jev-compact@limitswitcher"],
+            ["uninstall", "limit-status@limitswitcher"],
+        ])
 
     def test_install_is_fine_when_already_there_and_says_why_when_not(self):
         with mock.patch.object(mod, "_run", return_value=done(code=1, err="Marketplace already exists")):

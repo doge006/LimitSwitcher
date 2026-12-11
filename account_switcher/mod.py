@@ -30,7 +30,7 @@ TIMEOUT = 90          # installing fetches the repository
 QUIET = 20            # listing what is installed
 
 
-def _run(args, timeout, stdin_text=None):
+def _run(args, timeout, stdin_text=None, cwd=None):
     """Runs `claude plugin <args>`. A command that outlives `timeout` is ended with everything it started
     (on Windows `claude` is a shim: ending only it would leave the real process running, and a few of
     those add up)."""
@@ -39,7 +39,7 @@ def _run(args, timeout, stdin_text=None):
         raise FileNotFoundError("Claude Code isn't installed (no `claude` command found)")
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     process = subprocess.Popen([cli, "plugin", *args], stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=flags)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, creationflags=flags)
     try:
         out, err = process.communicate(stdin_text, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -52,15 +52,48 @@ def _run(args, timeout, stdin_text=None):
     return subprocess.CompletedProcess(process.args, process.returncode, out, err)
 
 
+UNINSTALL_SCOPES = ("user", "project", "local")
+
+
+def _installed_entries():
+    """Installed plugin entries from `claude plugin list --json`, or None when unavailable."""
+    done = _run(["list", "--json"], QUIET)
+    if done.returncode != 0:
+        return None
+    data = json.loads(done.stdout or "[]")
+    return [p for p in data if isinstance(p, dict)] if isinstance(data, list) else None
+
+
+def _uninstall_targets(entries):
+    """(plugin_id, scope, cwd) tuples for every installed copy of this mod's plugins."""
+    want = {PLUGIN_ID, JEV_ID, OLD_PLUGIN_ID}
+    targets = []
+    seen = set()
+    for entry in entries:
+        plugin = entry.get("id")
+        if plugin not in want:
+            continue
+        scope = entry.get("scope") or "user"
+        if scope not in UNINSTALL_SCOPES:
+            scope = "user"
+        project_path = entry.get("projectPath") if scope in ("project", "local") else None
+        cwd = project_path if isinstance(project_path, str) and project_path and Path(project_path).is_dir() else None
+        key = (plugin, scope, cwd)
+        if key not in seen:
+            seen.add(key)
+            targets.append(key)
+    return targets
+
+
 def installed():
     """True when both plugins are there, False when either is missing (an install from before the
     Jev compaction, or from before the rename, has only limit-status: Settings then offers the install again); None when it
     can't be told (no `claude` command, or an old one)."""
     try:
-        done = _run(["list", "--json"], QUIET)
-        if done.returncode != 0:
+        entries = _installed_entries()
+        if entries is None:
             return None
-        ids = {p.get("id") for p in json.loads(done.stdout or "[]") if isinstance(p, dict)}
+        ids = {p.get("id") for p in entries}
         return PLUGIN_ID in ids and JEV_ID in ids
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -100,9 +133,20 @@ def install(state_file, source=REPO):
 
 
 def uninstall():
-    """Remove both plugins (and the old-named one) and this app's marketplace. Returns None when done,
-    else a short reason. A plugin that isn't there is fine."""
+    """Remove both plugins (and the old-named one) from whichever scopes they are installed in.
+    Returns None when done, else a short reason. A plugin that isn't there is fine."""
     try:
+        try:
+            entries = _installed_entries()
+        except ValueError:
+            entries = None
+        if entries is not None:
+            for plugin, scope, cwd in _uninstall_targets(entries):
+                done = _run(["uninstall", plugin, "--scope", scope], TIMEOUT, cwd=cwd)
+                if done.returncode != 0 and "not found" not in (done.stdout + done.stderr).lower():
+                    if plugin in (PLUGIN_ID, JEV_ID):
+                        return _why(done)
+            return None
         for plugin in (PLUGIN_ID, JEV_ID):
             done = _run(["uninstall", plugin], TIMEOUT)
             if done.returncode != 0 and "not found" not in (done.stdout + done.stderr).lower():
