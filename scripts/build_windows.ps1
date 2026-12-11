@@ -25,6 +25,20 @@ Set-Content -LiteralPath $pth.FullName -Value @($zipName, '.', 'Lib\site-package
 python -m pip install --quiet --disable-pip-version-check --no-compile --only-binary=:all: `
     --target (Join-Path $runtime 'Lib\site-packages') -r requirements-native.txt
 
+# Parts of Pillow and Python the app never loads: it draws PNGs, icons and text, and keeps no
+# database or archives. AVIF and WebP images, colour profiles, SQLite, bzip2 and xz: all optional
+# imports (Pillow and the standard library carry on without them), about 8 MB of the install.
+# tests/test_bundle.py runs the app and its tests without them.
+$unused = @('Lib\site-packages\PIL\_avif.*.pyd', 'Lib\site-packages\PIL\_webp.*.pyd', 'Lib\site-packages\PIL\_imagingcms.*.pyd',
+            '_sqlite3.pyd', 'sqlite3.dll', '_bz2.pyd', '_lzma.pyd')
+$freed = 0
+foreach ($pattern in $unused) {
+    foreach ($file in @(Get-ChildItem -Path (Join-Path $runtime $pattern) -ErrorAction SilentlyContinue)) {
+        $freed += $file.Length; Remove-Item -LiteralPath $file.FullName
+    }
+}
+Write-Host ("Left out {0:N1} MB the app never loads" -f ($freed / 1MB))
+
 # 3. The app itself.
 Copy-Item -Recurse -LiteralPath account_switcher -Destination $app
 Get-ChildItem -LiteralPath (Join-Path $app 'account_switcher') -Recurse -Directory -Filter '__pycache__' | Remove-Item -Recurse -Force

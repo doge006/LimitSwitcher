@@ -466,10 +466,11 @@ def layout(state, width):
 class Tile:
     """A drawn part of the page (a Pillow image) and what can be clicked in it."""
 
-    def __init__(self, image, hits, margin=0, live=()):
+    def __init__(self, image, hits, margin=0, live=(), solid=None):
         self.image, self.hits, self.margin = image, hits, margin
         self.live = live  # parts drawn each frame on top (bars, percentages): [(kind, key, x, y, w, ...)]
         self.width, self.height = image.size
+        self.solid = solid  # a box (tile px) where the image is fully opaque: copied, not blended
 
 
 def mixc(a, b, t):
@@ -508,8 +509,33 @@ def draw_card(account, w, h, scale, ui, name_mode, live, locked):
         card.paste(border[:3], box, ring.crop(box))
     card.putalpha(rr_alpha(body.width, body.height, r, 184 if spent else 255))  # .72 when spent
     tile = shadow(w, h, scale).copy()
-    over_shadow(tile, card, m, None if spent else r + 2)
-    return Tile(tile, hits, m, [part + (spent,) for part in live_parts])
+    band = None if spent else r + 2
+    over_shadow(tile, card, m, band)
+    solid = None
+    if band and 2 * band < min(card.size):  # what over_shadow copied straight across: opaque
+        solid = (m + band, m + band, m + card.width - band, m + card.height - band)
+    return Tile(tile, hits, m, [part + (spent,) for part in live_parts], solid)
+
+
+def paste_tile(region, tile, x, y):
+    """region.paste(tile.image, (x, y), tile.image), with the tile's opaque middle copied straight
+    across rather than blended (the same pixels; tests compare them): only its edges and shadow
+    are blended, which is most of the time a hover, a rise or a scroll spends putting cards back."""
+    image, solid = tile.image, tile.solid
+    W, H = region.size
+    seen = (max(0, -x), max(0, -y), min(tile.width, W - x), min(tile.height, H - y))  # tile px in view
+    if seen[0] >= seen[2] or seen[1] >= seen[3]:
+        return
+    mid = solid and (max(solid[0], seen[0]), max(solid[1], seen[1]), min(solid[2], seen[2]), min(solid[3], seen[3]))
+    if not mid or mid[0] >= mid[2] or mid[1] >= mid[3]:
+        region.paste(image, (x, y), image)
+        return
+    for box in ((seen[0], seen[1], seen[2], mid[1]), (seen[0], mid[3], seen[2], seen[3]),
+                (seen[0], mid[1], mid[0], mid[3]), (mid[2], mid[1], seen[2], mid[3])):
+        if box[0] < box[2] and box[1] < box[3]:
+            part = image.crop(box)
+            region.paste(part, (x + box[0], y + box[1]), part)
+    region.paste(image.crop(mid), (x + mid[0], y + mid[1]))  # RGBA onto RGB: the colour, as is
 
 
 def edge_boxes(w, h, band):

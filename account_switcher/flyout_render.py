@@ -220,8 +220,10 @@ def asset(name, px):
 
 @lru_cache(maxsize=4)
 def asset_source(name):
-    """The full-size logo, decoded once (not once per size: the Claude logo is 937 px, several MB
-    per decode). Dropped again by the memory cleanup once windows close (memory.trim)."""
+    """The logo's source, decoded once (not once per size). The logos are kept at 128 px, twice
+    and more the most any window draws them at 300% (22 px), so opening a window decodes and
+    resizes a few KB rather than a 937 px image. Dropped again by the memory cleanup once
+    windows close (memory.trim)."""
     with Image.open(ASSETS / f"{name}.png") as source:
         return source.convert("RGBA").convert("RGBa")
 
