@@ -162,13 +162,14 @@ def draw_text(draw, xy, value, size, bold, scale, fill, anchor):
             x, y = xy
             start = (math.modf(x)[0], math.modf(y)[0])
             key = (size, bold, scale, value, anchor, start, draw.fontmode)
-            hit = _glyphs.get(key)
+            glyphs = _glyphs  # release() may swap it for an empty one meanwhile (another thread)
+            hit = glyphs.get(key)
             if hit is None:
-                hit = _glyphs[key] = face.getmask2(value, draw.fontmode, None, None, None, 0, anchor, ink, start)
-                if len(_glyphs) > _GLYPHS_MAX:
-                    _glyphs.popitem(last=False)
+                hit = glyphs[key] = face.getmask2(value, draw.fontmode, None, None, None, 0, anchor, ink, start)
+                if len(glyphs) > _GLYPHS_MAX:
+                    glyphs.popitem(last=False)
             else:
-                _glyphs.move_to_end(key)
+                glyphs.move_to_end(key)
             mask, offset = hit
             draw.draw.draw_bitmap((int(x) + offset[0], int(y) + offset[1]), mask, ink)
             return
@@ -220,10 +221,22 @@ def asset(name, px):
 
 @lru_cache(maxsize=4)
 def asset_source(name):
-    """The full-size logo, decoded once (not once per size: the Claude logo is 937 px, several MB
-    per decode). Dropped again by the memory cleanup once windows close (memory.trim)."""
+    """The logo's source, decoded once (not once per size). The logos are kept at 128 px, twice
+    and more the most any window draws them at 300% (22 px), so opening a window decodes and
+    resizes a few KB rather than a 937 px image. Dropped again by the memory cleanup once
+    windows close (memory.trim)."""
     with Image.open(ASSETS / f"{name}.png") as source:
         return source.convert("RGBA").convert("RGBa")
+
+
+def release():
+    """No window is open: let go of what drawing them keeps (fonts at every size and scale they
+    used, rasterised labels, the panel's outline and shadow, logos, text sizes). Fonts are most of
+    it, several MB. The taskbar makes the few it uses again on its next draw."""
+    global _glyphs
+    for cached in (font, text_w, _text_extent, asset, asset_source, dark_asset, frame):
+        cached.cache_clear()
+    _glyphs = OrderedDict()
 
 
 # ---------- layout ----------

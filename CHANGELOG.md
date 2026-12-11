@@ -9,6 +9,10 @@ The highlights of each release, newest first. The full notes for each version ar
 - Added: a **7-day chart** on each card in the full view: how much of the weekly limit each day used. The app keeps a sample every 10 minutes for 8 days (`history.json` in the data folder).
 - Changed: with one account per provider there's nothing to switch to, so Auto swap, Wait for a near reset and Separate accounts per window are hidden (panel, menus, Settings, tooltip), and Auto resume reads "Continue the session once the limit resets".
 - Fixed: a "Weekly · Fable" row could appear with another figure under Fable's name. When Claude listed no Fable limit, the app read `seven_day_overage_included` as one, a guess nothing in the response supports. Only the per-model limits Claude names are shown now.
+- Changed: the full view and the panel open faster. The Claude and Codex logos are kept at 128 px, where they were 937 and 640 px and decoded and shrunk every time a window opened.
+- Changed: hovering, scrolling and cards rising in the full view take less time per frame: each card's solid middle is copied onto the page, and only its rounded edges and shadow are blended.
+- Changed: less memory once windows close. Two minutes after the last one closes, the fonts, labels and panel outline kept for drawing them are let go (a window opened again before then still opens at once), and on Linux freed memory is handed back to the system. In a test on Linux, memory after closing the full view went from 70 MB to 31 MB, about what the app uses before any window opens.
+- Changed: the Windows install is about 8 MB smaller. The build leaves out parts of Pillow and Python the app never loads (AVIF and WebP images, colour profiles, SQLite, bzip2, xz).
 
 ## [1.4.28](https://github.com/doge006/LimitSwitcher/releases/tag/v1.4.28) (2026-12-09)
 

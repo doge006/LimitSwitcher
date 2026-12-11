@@ -9,6 +9,7 @@ import json
 import math
 import re
 import time
+import weakref
 
 from PIL import Image
 
@@ -160,7 +161,10 @@ class UI:
 
 
 class FullView:
+    open_views = weakref.WeakSet()  # full views not closed yet (memory.trim keeps their fonts)
+
     def __init__(self, controller, host, state):
+        FullView.open_views.add(self)
         self.controller, self.host = controller, host
         self.state = state
         self.ui = UI()
@@ -527,8 +531,14 @@ class FullView:
                 continue
             if how[0] == "tile":
                 _, t, tx, ty, rise = how
-                mask = t.image if rise >= 1 else t.image.getchannel("A").point(lambda v: round(v * rise))
-                region.paste(t.image, (tx - ox, ty - oy), mask)
+                if rise >= 1:
+                    vr.paste_tile(region, t, tx - ox, ty - oy)
+                else:  # rising in: only the part in this region is faded
+                    x, y = tx - ox, ty - oy
+                    seen = (max(0, -x), max(0, -y), min(t.width, region.width - x), min(t.height, region.height - y))
+                    if seen[0] < seen[2] and seen[1] < seen[3]:
+                        part = t.image.crop(seen)
+                        region.paste(part, (x + seen[0], y + seen[1]), part.getchannel("A").point(lambda v: round(v * rise)))
             else:
                 self.paint_live(canvas, how[1])
 
@@ -971,4 +981,5 @@ class FullView:
             self.commit_name()
         self.tiles.clear()
         self.last_page = self.shown = None
+        FullView.open_views.discard(self)
         vr.release()

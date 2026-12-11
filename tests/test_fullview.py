@@ -421,6 +421,58 @@ class FullViewTests(unittest.TestCase):
                     whole.alpha_composite(card, (m, m))
                     self.assertEqual(tile.image.tobytes(), whole.tobytes(), (scale, data["id"], fade))
 
+    def test_cards_put_on_the_page_match_a_whole_blend(self):
+        """A card's opaque middle is copied onto the page and only its edges and shadow are
+        blended: the page must come out as blending all of it, wherever the card sits in the
+        area being drawn (fully in it, cut off on any side, or only its shadow showing)."""
+        from PIL import Image
+        accounts = [account(1, "claude", active=True), account(2, "codex", eligible=False)]
+        ui = fullview.UI()
+        for scale in (1.0, 1.5, 2.0):
+            for data in accounts:
+                tile = vr.draw_card(data, 400, 300, scale, ui, False, True, False)
+                self.assertEqual(tile.solid is None, not data["eligible"], data["id"])  # spent: see-through
+                if tile.solid:
+                    middle = tile.image.crop(tile.solid).getchannel("A").getextrema()
+                    self.assertEqual(middle, (255, 255))
+                w, h = tile.width, tile.height
+                for x, y, rw, rh in ((10, 10, w + 20, h + 20), (-w // 2, -h // 3, w, h), (w // 3, h // 2, w, h),
+                                     (-30, 5, 200, h + 10), (-w + 10, -h + 10, 100, 100), (5, -h // 2, w // 2, 40)):
+                    fast = Image.new("RGB", (rw, rh), vr.BG)
+                    whole = fast.copy()
+                    vr.paste_tile(fast, tile, x, y)
+                    whole.paste(tile.image, (x, y), tile.image)
+                    self.assertEqual(fast.tobytes(), whole.tobytes(), (scale, data["id"], x, y))
+
+    def test_memory_lets_go_of_fonts_a_while_after_the_last_window_closes(self):
+        """While a full view is open its fonts and labels stay (no hiccup on its next frame).
+        Closing it schedules their release; a window open when it comes keeps them. Released,
+        drawing again gives the same pixels."""
+        import weakref
+        from account_switcher import flyout_render as fr, memory
+        others = unittest.mock.patch.object(fullview.FullView, "open_views", weakref.WeakSet())  # other tests' views
+        others.start()
+        self.addCleanup(others.stop)
+        before = fr.render(state(), None, 1.5)[0].tobytes()
+        with unittest.mock.patch.object(memory, "_schedule_release") as scheduled:
+            view = fullview.FullView(unittest.mock.Mock(), Host(), state())
+            view.resize(1000, 700, 1.5)
+            view.frame()
+            memory.trim()
+            scheduled.assert_not_called()
+            memory.release()  # a release due now finds the window open
+            self.assertGreater(fr.font.cache_info().currsize, 0)
+            self.assertTrue(fr._glyphs)
+            view.close()
+            memory.trim()
+            scheduled.assert_called_once()
+        self.assertGreater(fr.font.cache_info().currsize, 0)  # kept until the release comes
+        memory.release()
+        self.assertEqual(fr.font.cache_info().currsize, 0)
+        self.assertFalse(fr._glyphs)
+        self.assertEqual(fr.frame.cache_info().currsize, 0)
+        self.assertEqual(fr.render(state(), None, 1.5)[0].tobytes(), before)
+
     def test_big_shapes_drawn_in_bands_match_a_whole_mask(self):
         """A menu's background and outline are drawn from their top and bottom rows' mask and
         filled in between; the pixels must be those of pasting through the whole mask."""
