@@ -2,7 +2,7 @@
 
 The highlights of each release, newest first. The full notes for each version are on its [release page](https://github.com/doge006/LimitSwitcher/releases).
 
-## Unreleased
+## [1.5.0](https://github.com/doge006/LimitSwitcher/releases/tag/v1.5.0) (2026-12-11)
 
 - Added: a **pace** for each limit in the full view and `/limits`: at the rate it has been used since its window began, "At this pace, out by 3:10 PM" (in amber) or "~40% left at reset".
 - Added: **Usage alerts** (Settings, on by default): a notification, and a toast in Claude Code with the mod, when the account in use passes 75% and 90% of a limit, and when a 5-hour limit that had passed 75% resets. Each once per window.
