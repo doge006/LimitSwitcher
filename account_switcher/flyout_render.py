@@ -507,7 +507,7 @@ def build(state, hover=None, pending=None, pinned=False, fx=None, armed=None, co
     L.rect(0, y, W, 1, 0, BORDER)
     cy = y + footer_h / 2
     x = 16
-    prefs = [("autoSwap", "Auto swap"), ("afk", "Auto resume")]
+    prefs = [("afk", "Auto resume")] if state.get("oneAccount") else [("autoSwap", "Auto swap"), ("afk", "Auto resume")]
     if state.get("taskbarAvailable"):
         prefs.append(("taskbar", "Taskbar"))
     room = W - 16 - 64 - 12 - x if not only else W - 16 - 30 - 12 - x

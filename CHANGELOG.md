@@ -2,6 +2,14 @@
 
 The highlights of each release, newest first. The full notes for each version are on its [release page](https://github.com/doge006/LimitSwitcher/releases).
 
+## Unreleased
+
+- Added: a **pace** for each limit in the full view and `/limits`: at the rate it has been used since its window began, "At this pace, out by 3:10 PM" (in amber) or "~40% left at reset".
+- Added: **Usage alerts** (Settings, on by default): a notification, and a toast in Claude Code with the mod, when the account in use passes 75% and 90% of a limit, and when a 5-hour limit that had passed 75% resets. Each once per window.
+- Added: a **7-day chart** on each card in the full view: how much of the weekly limit each day used. The app keeps a sample every 10 minutes for 8 days (`history.json` in the data folder).
+- Changed: with one account per provider there's nothing to switch to, so Auto swap, Wait for a near reset and Separate accounts per window are hidden (panel, menus, Settings, tooltip), and Auto resume reads "Continue the session once the limit resets".
+- Fixed: a "Weekly · Fable" row could appear with another figure under Fable's name. When Claude listed no Fable limit, the app read `seven_day_overage_included` as one, a guess nothing in the response supports. Only the per-model limits Claude names are shown now.
+
 ## [1.4.28](https://github.com/doge006/LimitSwitcher/releases/tag/v1.4.28) (2026-12-09)
 
 - Added: **Uninstall** for the Claude Code Status mod in Settings. Before, it could only be reinstalled.

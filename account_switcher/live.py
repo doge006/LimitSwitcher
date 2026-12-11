@@ -37,7 +37,7 @@ import threading
 import time
 import uuid
 
-from . import processes, profiles
+from . import insights, processes, profiles
 from .core import Account, Router, MIN_ROOM, next_account, pick_account
 from .providers import PROVIDERS, ProviderError, _jwt_payload
 from .vault import Vault, atomic_write, data_dir
@@ -203,6 +203,7 @@ class LiveAccounts:
         self.windows_checked = 0.0
         self.legacy_checked = 0.0
         self.legacy_held = {}         # account id -> the 1.3.x window folder whose Claude Code holds its login
+        self.history = insights.UsageHistory(self.vault.root / insights.HISTORY_FILE)  # for the 7-day chart
 
     # ---------- account list ----------
     def accounts(self):
@@ -224,7 +225,8 @@ class LiveAccounts:
                                     subscription=subscription_view(m), credits=m.get("credits"),
                                     pinned=account_id in pinned, window=numbers.get(account_id, 0),
                                     signed_out=m["provider"] in self.signed_out and self.active.get(m["provider"]) == account_id,
-                                    unsubscribed=bool(m.get("unsubscribed"))))
+                                    unsubscribed=bool(m.get("unsubscribed")),
+                                    daily=self.history.daily(account_id, now=now)))
             order = {"claude": 0, "codex": 1}
             return sorted(rows, key=lambda a: (order.get(a.provider, 9), a.email or a.alias))
 
@@ -864,6 +866,7 @@ class LiveAccounts:
             self._set(account_id, usage=windows, plan=plan or meta.get("plan", ""), status="", unsubscribed=False, updatedAt=time.time(), apiAt=time.time(),
                       credits=getattr(provider, "last_credits", None))
             self.record_fields(meta["provider"] + "-usage", getattr(provider, "last_fields", None))
+            self.history.record(account_id, windows)
             if len(targets) > 1:
                 self.notify("accounts", None)  # show each account as it arrives, not after all of them
         for account_id, mark in recover:
@@ -1267,15 +1270,18 @@ class LiveAccounts:
         windows_open = any(a.pinned for a in rows)
 
         def windows(account):
-            """[(label, % left, reset text or None)] for the 5-hour and weekly limits."""
+            """[(label, % left, reset text or None, pace text or None)] for the 5-hour and weekly limits."""
             shown = []
+            clock24 = self.meta.get("clock24")
             for window in account.usage or []:
                 if window.get("scope") != "account" or window.get("key") not in ("five_hour", "weekly"):
                     continue
                 left = max(0, math.floor(100 - window["used"] + 1e-6))  # rounded down, as the status line
                 reset = window.get("resetsAt")
+                pace = insights.pace_words(window, now, clock24)
                 shown.append(("5h" if window["key"] == "five_hour" else "1w", left,
-                              wait_text(reset - now) if left <= 10 and reset and reset > now else None))
+                              wait_text(reset - now) if left <= 10 and reset and reset > now else None,
+                              pace[1][0].lower() + pace[1][1:] if pace else None))
             return shown
 
         def where(account):
@@ -1294,7 +1300,7 @@ class LiveAccounts:
                              + where(account))
                 # A code block: the bars and the numbers line up, in the terminal and in the Claude app alike
                 meters = [f"{level_dot(left)} {label:<3}  {bar(left)}  {left:>3}% left" + (f" · resets in {reset}" if reset else "")
-                          for label, left, reset in shown]
+                          + (f" · {pace}" if pace else "") for label, left, reset, pace in shown]
                 if context:
                     tokens, left = context
                     meters.append(f"{level_dot(left)} ctx  {bar(left)}  {left:>3}% left · {tokens}" if left is not None
@@ -1309,9 +1315,9 @@ class LiveAccounts:
             width = max(len(name) for _, name, _ in others)
             block = []
             for account, name, shown in others:
-                dot = level_dot(min(left for _, left, _ in shown)) if shown else "⚪"
-                parts = [f"{label} {left:>3}%" for label, left, _ in shown]
-                resets = [f"↻ {reset}" for _, _, reset in shown if reset]
+                dot = level_dot(min(left for _, left, _, _ in shown)) if shown else "⚪"
+                parts = [f"{label} {left:>3}%" for label, left, _, _ in shown]
+                resets = [f"↻ {reset}" for _, _, reset, _ in shown if reset]
                 block.append(f"{dot} {name:<{width}}  " + ("  ".join(parts + resets[:1]) if parts
                                                          else account.status or "no usage read yet") + where(account))
             lines += ["", "**Other accounts**", "", "```", *block, "```"]
@@ -1682,6 +1688,7 @@ class LiveAccounts:
             del self.meta["accounts"][account_id]
             self.vault.delete_secret(account_id)
             self.save()
+        self.history.forget(account_id)
         self.notify("accounts", None)
 
     # ---------- adding accounts ----------

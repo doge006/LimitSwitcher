@@ -19,6 +19,7 @@ A Windows tray app that shows every Claude Code and Codex usage limit at a glanc
 ## Features
 
 - **Every limit at a glance:** 5-hour, weekly and per-model caps for every Claude and Codex account, with reset times and subscription renewals, in the tray panel, a full view, and right on the Windows taskbar.
+- **Where each limit is headed:** a pace for every limit ("At this pace, out by 3:10 PM" or "~40% left at reset"), a 7-day chart of what each day used, and a heads-up at 75% and 90%.
 - **One-click switching that open sessions pick up:** Claude Code and Codex sessions move to the new account on their next request. Nothing needs restarting.
 - **Auto swap and Auto resume:** when an account hits its limit, the app moves to the account whose weekly limit resets first, and the stopped Claude Code session continues by itself. Codex requests are retried on the next account before the session ever sees the error.
 - **Separate accounts per window**: `/swapaccount <name>` puts one Claude Code window on another account (its own limits), everything else as usual; or every new terminal gets an account of its own.

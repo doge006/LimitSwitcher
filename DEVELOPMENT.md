@@ -80,6 +80,7 @@ Mac support ended with 1.4.19. `scripts/install-mac.sh` stays only because insta
 - `account_switcher/integrations.py`: sets all of that up while the app runs and undoes it on quit.
 - `account_switcher/web.py`: the controller and the local API (status line, hook, a second launch).
 - `account_switcher/core.py` + `demo.py`: the account model and routing; sample accounts for `--demo`.
+- `account_switcher/insights.py`: what the numbers mean over time: each limit's pace, the usage history behind the 7-day chart, and when to send a usage alert.
 - `account_switcher/vault.py`: encrypted storage (DPAPI on Windows).
 - `account_switcher/version.py` + `updates.py`: the version, and update checks / installs from GitHub Releases.
 - `scripts/installer.py` (+ `Install.cmd`): install and update from source.

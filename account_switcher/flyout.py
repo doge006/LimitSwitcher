@@ -811,9 +811,9 @@ class TrayMenu(Popup):
         for item in state.get("pendingResumes") or []:  # a large session waiting for an OK to continue
             rows += [{"action": "resume:yes:" + item["session"], "label": f"Continue large session (~{item['tokens'] // 1000}k tokens)", "bold": True},
                      {"action": "resume:no:" + item["session"], "label": "Don't continue it"}, "-"]
-        rows += [
-                {"action": "toggle:autoSwap", "label": "Auto swap", "checked": state["autoSwap"], "enabled": not state["busy"]},
-                {"action": "toggle:afk", "label": "Auto resume", "checked": state["afk"], "enabled": not state["busy"]}]
+        if not state.get("oneAccount"):  # with one account per provider there is nothing to swap to
+            rows.append({"action": "toggle:autoSwap", "label": "Auto swap", "checked": state["autoSwap"], "enabled": not state["busy"]})
+        rows.append({"action": "toggle:afk", "label": "Auto resume", "checked": state["afk"], "enabled": not state["busy"]})
         if getattr(self.tray, "taskbar", None):
             rows += ["-", {"action": "toggle:taskbar", "label": "Taskbar view", "checked": state.get("taskbar", True)}]
             displays = state.get("taskbarDisplays") or []

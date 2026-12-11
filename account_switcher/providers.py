@@ -350,11 +350,9 @@ class Claude:
                 seen.add(model)
                 rows.append({"key": "model-" + model.lower().replace(" ", "-"), "label": f"Weekly · {model}",
                              "used": float(limit["percent"]), "resetsAt": _iso_ts(limit.get("resets_at")), "scope": "model"})
-        overage = body.get("seven_day_overage_included")
-        if not any("fable" in m.lower() for m in seen) and isinstance(overage, dict) and overage.get("utilization") is not None:
-            # Codex Vitals reads this field as the Fable weekly cap when no scoped limit is listed.
-            rows.append({"key": "model-fable", "label": "Weekly · Fable", "used": float(overage["utilization"]),
-                         "resetsAt": _iso_ts(overage.get("resets_at")), "scope": "model"})
+        # Only the per-model caps Claude names are shown. seven_day_overage_included was once read as the Fable
+        # cap when none was listed (as Codex Vitals does), but nothing in the response ties it to a model, so a
+        # "Weekly · Fable" row could show another figure under Fable's name.
         return rows
 
     @staticmethod

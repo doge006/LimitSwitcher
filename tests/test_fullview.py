@@ -605,7 +605,8 @@ class IncrementalDrawingTests(unittest.TestCase):
                         view.wheel(-vr.SCROLL_STEP)  # the page scrolls under the menu (Settings stays open)
                     step(6, 0.03)
                     for view in views:
-                        view.activate(menu)
+                        if view.ui.menu == menu:  # a scroll closes the Add menu (whether the page can scroll depends on its height)
+                            view.activate(menu)
                     step(3, 0.03)
                 for view in views:
                     view.toast("Something failed", "error")

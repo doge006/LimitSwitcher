@@ -331,7 +331,7 @@ class FullView:
         elif kind == "topbar":
             cache = (w, tuple(vr.quantize(ui.fades.get(k, 0.0)) for k in ("settings", "add", "refresh", "update:check", "update:install")),
                      ui.fades.get("spin", 0.0), ui.menu, live, state.get("busy"), state.get("afk"), state.get("autoSwap"),
-                     repr(sorted((state.get("update") or {}).items())))
+                     state.get("oneAccount"), repr(sorted((state.get("update") or {}).items())))
             make = lambda: vr.draw_topbar(state, w, self.scale, ui)
         elif kind == "windows":
             cache = (w, h, json.dumps([state.get("windows"), state.get("perWindow"), vr.free_for_window(state),
@@ -360,7 +360,7 @@ class FullView:
         self.scrolled = self.follow_scroll()
         ui.fades = {key[1]: value for key, value in motion.values.items() if key[0] in ("h", "tog", "spin") and value}
         vr.CLOCK_24 = self.state.get("clock24")
-        prefs = {k: self.prefs.get(k, bool(self.state.get(k))) for k in ("autoSwap", "afk", "nameMode", "taskbar", "launchAtLogin", "clock24", "afkAll", "waitNearReset", "jevCompact", "jevAuto", "perWindow", "resetAlerts")}
+        prefs = {k: self.prefs.get(k, bool(self.state.get(k))) for k in ("autoSwap", "afk", "nameMode", "taskbar", "launchAtLogin", "clock24", "afkAll", "waitNearReset", "jevCompact", "jevAuto", "perWindow", "resetAlerts", "usageAlerts")}
         for key, on in prefs.items():
             motion.to(("tog", "tog:" + key), 1.0 if on else 0.0, 0.2)
             ui.fades["tog:" + key] = motion.get(("tog", "tog:" + key))
@@ -745,6 +745,8 @@ class FullView:
                 self.act("clock", {"on": not state.get("clock24")})
             elif arg == "resetAlerts":
                 self.act("resetAlerts", {"on": not state.get("resetAlerts", True)})
+            elif arg == "usageAlerts":
+                self.act("usageAlerts", {"on": not state.get("usageAlerts", True)})
             elif arg == "waitNearReset":
                 self.act("waitNearReset", {"on": not state.get("waitNearReset", True)})
             elif arg == "jevCompact":

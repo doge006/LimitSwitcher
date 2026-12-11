@@ -100,5 +100,6 @@ LimitSwitcher shows itself in Claude Code's status line (the line under the prom
 
 - **Saved logins are encrypted:** with Windows DPAPI (tied to your Windows user) under `%LOCALAPPDATA%\LimitSwitcher`.
 - **Nothing is sent anywhere** except the providers' own usage and token endpoints (and, only if you turn on Jev compaction, the masked tool outputs it judges to OpenRouter).
+- **Usage history** for the full view's 7-day chart: `history.json` in the same folder, the percentages of each limit every 10 minutes for 8 days. No logins or messages are in it.
 - **The local API** listens on 127.0.0.1 only and needs a per-run token.
 - **Updating, reinstalling or uninstalling keeps your data.** The data folder was called `AccountSwitcher` before the app was renamed; an old folder is moved over by itself.
