@@ -9,6 +9,7 @@ import json
 import math
 import re
 import time
+import weakref
 
 from PIL import Image
 
@@ -160,7 +161,10 @@ class UI:
 
 
 class FullView:
+    open_views = weakref.WeakSet()  # full views not closed yet (memory.trim keeps their fonts)
+
     def __init__(self, controller, host, state):
+        FullView.open_views.add(self)
         self.controller, self.host = controller, host
         self.state = state
         self.ui = UI()
@@ -977,4 +981,5 @@ class FullView:
             self.commit_name()
         self.tiles.clear()
         self.last_page = self.shown = None
+        FullView.open_views.discard(self)
         vr.release()

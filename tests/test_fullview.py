@@ -444,6 +444,35 @@ class FullViewTests(unittest.TestCase):
                     whole.paste(tile.image, (x, y), tile.image)
                     self.assertEqual(fast.tobytes(), whole.tobytes(), (scale, data["id"], x, y))
 
+    def test_memory_lets_go_of_fonts_a_while_after_the_last_window_closes(self):
+        """While a full view is open its fonts and labels stay (no hiccup on its next frame).
+        Closing it schedules their release; a window open when it comes keeps them. Released,
+        drawing again gives the same pixels."""
+        import weakref
+        from account_switcher import flyout_render as fr, memory
+        others = unittest.mock.patch.object(fullview.FullView, "open_views", weakref.WeakSet())  # other tests' views
+        others.start()
+        self.addCleanup(others.stop)
+        before = fr.render(state(), None, 1.5)[0].tobytes()
+        with unittest.mock.patch.object(memory, "_schedule_release") as scheduled:
+            view = fullview.FullView(unittest.mock.Mock(), Host(), state())
+            view.resize(1000, 700, 1.5)
+            view.frame()
+            memory.trim()
+            scheduled.assert_not_called()
+            memory.release()  # a release due now finds the window open
+            self.assertGreater(fr.font.cache_info().currsize, 0)
+            self.assertTrue(fr._glyphs)
+            view.close()
+            memory.trim()
+            scheduled.assert_called_once()
+        self.assertGreater(fr.font.cache_info().currsize, 0)  # kept until the release comes
+        memory.release()
+        self.assertEqual(fr.font.cache_info().currsize, 0)
+        self.assertFalse(fr._glyphs)
+        self.assertEqual(fr.frame.cache_info().currsize, 0)
+        self.assertEqual(fr.render(state(), None, 1.5)[0].tobytes(), before)
+
     def test_big_shapes_drawn_in_bands_match_a_whole_mask(self):
         """A menu's background and outline are drawn from their top and bottom rows' mask and
         filled in between; the pixels must be those of pasting through the whole mask."""
