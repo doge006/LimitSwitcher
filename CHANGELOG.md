@@ -2,6 +2,10 @@
 
 The highlights of each release, newest first. The full notes for each version are on its [release page](https://github.com/doge006/LimitSwitcher/releases).
 
+## [1.5.1](https://github.com/doge006/LimitSwitcher/releases/tag/v1.5.1) (2026-12-11)
+
+- Fixed: silent Windows updates could abort when an orphaned or suspended `statusline.py` / helper `python.exe` held the bundled runtime open. The installer now matches helper processes by `CommandLine` as well as `ExecutablePath` and force-closes blocking apps (`CloseApplications=force` and `/FORCECLOSEAPPLICATIONS`).
+
 ## [1.5.0](https://github.com/doge006/LimitSwitcher/releases/tag/v1.5.0) (2026-12-11)
 
 - Added: a **pace** for each limit in the full view and `/limits`: at the rate it has been used since its window began, "At this pace, out by 3:10 PM" (in amber) or "~40% left at reset".
