@@ -58,9 +58,10 @@ VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} Setup
 VersionInfoCompany=doge006
 VersionInfoCopyright=Copyright (c) doge006, MIT License
-; The app is closed with --quit first (it puts Codex's and Claude Code's settings back); this
-; only catches a copy that did not answer.
-CloseApplications=yes
+; The app is closed with --quit first (it puts Codex's and Claude Code's settings back); force
+; catches a copy or helper script (e.g. a console or suspended python.exe) that RestartManager
+; cannot close gracefully, so a silent update does not abort.
+CloseApplications=force
 RestartApplications=no
 
 [Tasks]
@@ -117,7 +118,9 @@ end;
 
 { Claude Code runs the app's status line script and Auto resume hook with this copy's own
   runtime\python.exe; a hook waiting for a limit to reset can run for hours and holds the
-  runtime's files. End those: only processes started from this copy's runtime folder. }
+  runtime's files. End those: only processes started from this copy's runtime folder. Check
+  CommandLine as well as ExecutablePath: a process suspended before its loader initializes
+  still locks python.exe, but has no ExecutablePath / MainModule. }
 procedure StopScriptsFromThisCopy();
 var
   Runtime, Command: String;
@@ -125,9 +128,11 @@ var
 begin
   Runtime := ExpandConstant('{app}\runtime\');
   StringChangeEx(Runtime, '''', '''''', True); { a quote inside PowerShell's '...' }
-  Command := '-NoProfile -NonInteractive -Command "Get-Process python,pythonw -ErrorAction SilentlyContinue | ' +
-    'Where-Object { $_.Path -and $_.Path.StartsWith(''' + Runtime + ''', [StringComparison]::OrdinalIgnoreCase) } | ' +
-    'Stop-Process -Force -ErrorAction SilentlyContinue"';
+  Command := '-NoProfile -NonInteractive -Command "$r = ''' + Runtime + '''; ' +
+    'Get-CimInstance Win32_Process -Filter ''Name=''''python.exe'''' OR Name=''''pythonw.exe'''''' -ErrorAction SilentlyContinue | ' +
+    'Where-Object { ($_.ExecutablePath -and $_.ExecutablePath.Replace(''/'',''\'').StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) -or ' +
+    '($_.CommandLine -and $_.CommandLine.Replace(''/'',''\'').IndexOf($r, [StringComparison]::OrdinalIgnoreCase) -ge 0) } | ' +
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"';
   Exec('powershell.exe', Command, '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 

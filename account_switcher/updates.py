@@ -83,8 +83,8 @@ def install(release):
     # The installer runs silently; its log says what happened if the update doesn't come back.
     setup_log = data_dir() / "update-install.log"
     try:
-        subprocess.Popen([str(target), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={ROOT}",
-                          f"/LOG={setup_log}"],
+        subprocess.Popen([str(target), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                          "/FORCECLOSEAPPLICATIONS", f"/DIR={ROOT}", f"/LOG={setup_log}"],
                          creationflags=getattr(subprocess, "DETACHED_PROCESS", 0), close_fds=True)
     except OSError as error:
         log.warning("update installer: %s", error)

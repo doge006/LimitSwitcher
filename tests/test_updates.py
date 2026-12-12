@@ -78,5 +78,35 @@ class UpdateCheckTests(unittest.TestCase):
             controller.close()
 
 
+class UpdateInstallTests(unittest.TestCase):
+    def test_windows_silent_install_force_closes_blocking_apps(self):
+        import io
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_response = mock.MagicMock()
+            fake_response.__enter__.return_value = io.BytesIO(b"MZ")
+            with mock.patch.object(updates, "install_kind", return_value="installer"), \
+                 mock.patch.object(updates.sys, "platform", "win32"), \
+                 mock.patch.object(updates, "urlopen", return_value=fake_response), \
+                 mock.patch.object(updates.tempfile, "gettempdir", return_value=tmp), \
+                 mock.patch("account_switcher.vault.data_dir", return_value=Path(tmp)), \
+                 mock.patch.object(updates.subprocess, "Popen") as popen:
+                error = updates.install({"latest": "1.5.0", "setup": "https://example.invalid/LimitSwitcher-Setup.exe"})
+        self.assertIsNone(error)
+        cmd = popen.call_args.args[0]
+        self.assertIn("/VERYSILENT", cmd)
+        self.assertIn("/SUPPRESSMSGBOXES", cmd)
+        self.assertIn("/FORCECLOSEAPPLICATIONS", cmd)
+
+    def test_inno_setup_script_handles_suspended_python_processes(self):
+        from pathlib import Path
+        iss = (Path(__file__).resolve().parent.parent / "scripts" / "LimitSwitcher.iss").read_text(encoding="utf-8")
+        self.assertIn("CloseApplications=force", iss)
+        self.assertIn("Win32_Process", iss)
+        self.assertIn("CommandLine", iss)
+
+
 if __name__ == "__main__":
     unittest.main()
