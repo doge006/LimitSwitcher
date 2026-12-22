@@ -623,10 +623,13 @@ class Controller:
         """Both plugins are there (or not): the Jev compaction is only asked for when they are."""
         self.mod_installed = installed
         manager = getattr(self.gateway, "manager", None)
-        if manager is None or installed is None or bool(manager.meta.get("jevModInstalled")) == installed:
+        if manager is None or installed is None or (bool(manager.meta.get("jevModInstalled")) == installed
+                                                    and not (installed and manager.meta.get("modRemoved"))):
             return
         with manager.lock:
             manager.meta["jevModInstalled"] = installed
+            if installed:  # also when it was installed again outside the app
+                manager.meta.pop("modRemoved", None)
             manager.save()
 
     def mod_check(self):
@@ -638,12 +641,15 @@ class Controller:
         self.notify("changed", None)
 
     def note_mod(self):
-        """The mod reported session activity: remember it."""
+        """The mod reported session activity: remember it. Not after Uninstall: sessions open since
+        before it keep the mod until /reload-plugins, and their reports would bring the status line back."""
+        manager = getattr(self.gateway, "manager", None)
+        if manager is not None and manager.meta.get("modRemoved"):
+            return
         now = time.time()
         self.mod_seen = now
         if self.mod_installed is None:
             self.mod_installed = True  # at least limitswitcher is; a look-up says whether jev-compact is too
-        manager = getattr(self.gateway, "manager", None)
         if manager is not None and now - float(manager.meta.get("modSeenAt") or 0) > 60:
             self.set_mod_seen(now)
 
@@ -674,6 +680,8 @@ class Controller:
             if error:
                 self.notify("log", "Claude Code mod: " + error)
             else:
+                with self.gateway.manager.lock:
+                    self.gateway.manager.meta["modRemoved"] = True  # saved by set_mod_seen below
                 self.note_mod_installed(False)
                 self.mod_seen = 0.0
                 self.set_mod_seen(0.0)  # puts the user's own status line back
@@ -695,6 +703,7 @@ class Controller:
                 with self.gateway.manager.lock:
                     self.gateway.manager.meta["modStatePath"] = str(state_file)
                     self.gateway.manager.meta["modVersion"] = VERSION  # installed from this release: no sync at the next start
+                    self.gateway.manager.meta.pop("modRemoved", None)
                     self.gateway.manager.save()
                 self.notify("log", "Claude Code mod installed: open sessions pick it up after /reload-plugins")
             self.notify("changed", None)
