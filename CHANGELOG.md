@@ -2,6 +2,10 @@
 
 The highlights of each release, newest first. The full notes for each version are on its [release page](https://github.com/doge006/LimitSwitcher/releases).
 
+## [1.5.2](https://github.com/doge006/LimitSwitcher/releases/tag/v1.5.2) (2026-12-22)
+
+- Fixed: after **Uninstall** for the Claude Code Status mod, the status line came back within seconds while a session from before the uninstall was still open, and the next app update could install the mod again. The uninstall is now remembered until you install the mod again.
+
 ## [1.5.1](https://github.com/doge006/LimitSwitcher/releases/tag/v1.5.1) (2026-12-11)
 
 - Fixed: silent Windows updates could abort when an orphaned or suspended `statusline.py` / helper `python.exe` held the bundled runtime open. The installer now matches helper processes by `CommandLine` as well as `ExecutablePath` and force-closes blocking apps (`CloseApplications=force` and `/FORCECLOSEAPPLICATIONS`).
