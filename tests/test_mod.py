@@ -309,6 +309,47 @@ class ModStateTests(unittest.TestCase):
         self.assertEqual(c.gateway.manager.meta["modSeenAt"], 0.0)
         self.assertEqual(c.gateway.integrations.apply_afk.call_count, 2)
 
+    def run_mod_action(self, action):
+        self.controller.mod_action(action)
+        for thread in threading.enumerate():
+            if thread.name == "mod-install":
+                thread.join(10)
+
+    def test_uninstall_sticks_while_open_sessions_still_have_the_mod(self):
+        c = self.controller
+        c.live = True
+        c.gateway = mock.Mock()
+        meta = c.gateway.manager.meta = {"modSeenAt": time.time(), "jevModInstalled": True}
+        c.gateway.manager.lock = threading.RLock()
+        c.gateway.manager.statusline.return_value = "line"
+        with mock.patch("account_switcher.mod.uninstall", return_value=None):
+            self.run_mod_action("uninstallMod")
+        c.gateway.integrations.apply_afk.assert_called_once()  # the status line is taken out
+        c.statusline({"session": "s", "source": "mod"})  # a session open since before the uninstall
+        self.assertEqual(meta["modSeenAt"], 0.0)
+        c.gateway.integrations.apply_afk.assert_called_once()  # and not put back
+        self.assertIsNone(c.statusline({"session": "s"}))
+        self.assertEqual(c.mod_state()["status"], "missing")
+        c.mod_installed = None  # the app restarted; that session is still open
+        c.statusline({"session": "s", "source": "mod"})
+        self.assertEqual(meta["modSeenAt"], 0.0)
+
+        with mock.patch("account_switcher.mod.install", return_value=None), \
+                mock.patch("account_switcher.mod.installed", return_value=True):
+            self.run_mod_action("installMod")
+        c.statusline({"session": "s", "source": "mod"})
+        self.assertGreater(meta["modSeenAt"], 0)  # installed again: reports count again
+
+    def test_a_mod_installed_again_outside_the_app_counts(self):
+        c = self.controller
+        c.live = True
+        c.gateway = mock.Mock()
+        meta = c.gateway.manager.meta = {"modRemoved": True, "jevModInstalled": True}
+        c.gateway.manager.lock = threading.RLock()
+        with mock.patch("account_switcher.mod.installed", return_value=True):
+            c.mod_check()
+        self.assertNotIn("modRemoved", meta)
+
 
 if __name__ == "__main__":
     unittest.main()
